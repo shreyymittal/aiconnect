@@ -76,7 +76,8 @@ function findFirst(root, name) {
   return null;
 }
 
-// The text of `root`, a blank line before each block and each heading turned into a Markdown heading.
+// The text of `root`, a blank line before each block and each heading turned into a Markdown heading. A heading
+// with no text, such as a logo image in an <h1>, becomes a blank line rather than a lone `#`.
 function render(root, dropSiteFrame) {
   const parts = [];
   const pending = [{ node: root }];
@@ -84,8 +85,12 @@ function render(root, dropSiteFrame) {
     const { node, closeFrom } = pending.pop();
     if (closeFrom !== undefined) {
       const level = HEADING.exec(node.nodeName)?.[1];
-      const inner = level ? parts.splice(closeFrom).join('').replace(/\s+/g, ' ').trim() : '';
-      parts.push(level ? `\n\n${'#'.repeat(Number(level))} ${inner}\n\n` : ' ');
+      if (level) {
+        const inner = parts.splice(closeFrom).join('').replace(/\s+/g, ' ').trim();
+        parts.push(inner ? `\n\n${'#'.repeat(Number(level))} ${inner}\n\n` : '\n\n');
+      } else {
+        parts.push(' ');
+      }
     } else if (node.nodeName === '#text') {
       parts.push(node.value);
     } else if (node.childNodes && !isLeftOut(node, dropSiteFrame)) {
@@ -108,13 +113,14 @@ function textOf(document) {
     .trim();
 }
 
-// The first <h1> a visitor sees, else the <title> of the document head. Read from the same tree as the text, so
-// a heading inside a comment, an attribute value or a hidden element cannot become the title. The title is
-// returned with every search result and weighs in the ranking, so it must hold only what the page shows.
+// The text of the first <h1> a visitor sees, else the <title> of the document head. Read from the same tree as
+// the text, so a heading inside a comment, an attribute value or a hidden element cannot become the title. The
+// title is returned with every search result and weighs in the ranking, so it must hold only what the page shows.
 function titleOf(document) {
   const heading = findFirst(document, 'h1');
-  if (heading) {
-    return render(heading, false).replace(/\s+/g, ' ').trim().replace(/^#+ /, '');
+  const headingText = heading ? render(heading, false).replace(/\s+/g, ' ').trim().replace(/^#+ /, '') : '';
+  if (headingText) {
+    return headingText;
   }
   const head = findFirst(document, 'html')?.childNodes.find((node) => node.nodeName === 'head');
   const title = head?.childNodes.find((node) => node.nodeName === 'title');

@@ -109,6 +109,12 @@ test('without a visible <h1>, the title comes from the document head', () => {
     + `<p><title>${PLANTED}</title></p></body>`;
   assert.equal(pageTitle(html), 'Opening & hours');
   assert.equal(pageTitle('<p>No title.</p>'), '');
+  // A logo image in the <h1> leaves it with no text, so the head's title is used.
+  assert.equal(pageTitle('<head><title>Lotus Lane</title></head><body><h1><img alt="Lotus"></h1></body>'), 'Lotus Lane');
+});
+
+test('a heading with no text leaves no lone # in the text', () => {
+  assert.equal(htmlToText('<main><h2> </h2><p>Open daily.</p><h3><img alt="x"></h3></main>'), 'Open daily.');
 });
 
 test('a robots noindex is read from the parsed page, as a crawler reads it', () => {
