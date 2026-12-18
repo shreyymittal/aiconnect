@@ -14,7 +14,6 @@ test('elements hidden inline stay out of the text', () => {
     `<div style="/*x*/display:none">${PLANTED}</div>`,
     `<div style="displ\\61y:none">${PLANTED}</div>`,
     `<p hidden>${PLANTED}</p>`,
-    `<div aria-hidden="true"><p>${PLANTED}</p></div>`,
     `<DIV STYLE="DISPLAY:NONE">${PLANTED}</DIV>`,
     `<div style="content-visibility: hidden">${PLANTED}</div>`,
   ];
@@ -26,6 +25,23 @@ test('elements hidden inline stay out of the text', () => {
 test('a visible element whose style only mentions a hiding word stays in', () => {
   const html = '<main><p style="display:block; content: \'display:none\'">Open daily.</p></main>';
   assert.equal(htmlToText(html), 'Open daily.');
+});
+
+test('text a visitor sees stays in, even when it is marked for screen readers or opens on search', () => {
+  // aria-hidden hides from screen readers only, as with a visible price beside a screen-reader twin.
+  assert.equal(htmlToText('<main><p><span aria-hidden="true">$5/mo</span> per seat</p></main>'), '$5/mo per seat');
+  // An inline display other than none overrides the hidden attribute.
+  assert.equal(htmlToText('<main><p hidden style="display:block">Open daily.</p></main>'), 'Open daily.');
+  // hidden="until-found" content opens when a visitor searches the page, as in an FAQ.
+  assert.equal(htmlToText('<main><h2>FAQ</h2><div hidden="until-found">Open daily.</div></main>'),
+    '## FAQ\n\nOpen daily.');
+});
+
+test('a page wrapped in a <form>, as ASP.NET WebForms does, keeps its content and title', () => {
+  const html = '<body><form method="post"><main><h1>Prices</h1><p>Tea is 3 euros.</p>'
+    + '<form><button>Order</button></form></main></form></body>';
+  assert.equal(htmlToText(html), '# Prices\n\nTea is 3 euros.');
+  assert.equal(pageTitle(html), 'Prices');
 });
 
 test('tags inside comments and attribute values are not tags', () => {
@@ -77,8 +93,12 @@ test('elements a browser does not display stay out', () => {
     assert.equal(htmlToText(html), 'Open daily.', tag);
   }
   assert.equal(htmlToText('<main><dialog open><p>Open daily.</p></dialog></main>'), 'Open daily.');
-  // Text placed straight in <math> is not displayed, and <rp> is the fallback a browser that shows ruby hides.
-  assert.equal(htmlToText(`<main><p>Open daily.</p><math>${PLANTED}</math></main>`), 'Open daily.');
+  // MathML shows text only in its token elements, so a formula stays and text placed straight in <math> does not.
+  // <rp> is the fallback a browser that shows ruby hides.
+  assert.equal(htmlToText(`<main><p>Open daily.</p><math>${PLANTED}<mrow>${PLANTED}</mrow></math></main>`),
+    'Open daily.');
+  assert.equal(htmlToText('<main><p>Area <math><mi>π</mi><msup><mi>r</mi><mn>2</mn></msup></math></p></main>'),
+    'Area π r 2');
   assert.equal(htmlToText(`<main><p>Open <ruby>daily<rp>${PLANTED}</rp><rt>d</rt></ruby>.</p></main>`), 'Open daily d .');
 });
 
@@ -124,6 +144,9 @@ test('a robots noindex is read from the parsed page, as a crawler reads it', () 
     '<head><meta content="noindex, nofollow" name="ROBOTS"></head>',
     '<head><meta name="robots" content="none"></head>',
     '<body><p>x</p><meta name="robots" content="noindex"></body>',
+    '<head><meta name="robots" content="noindex nofollow"></head>',
+    '<head><meta name="robots" content="noindex;"></head>',
+    '<head><noscript><meta name="robots" content="noindex"></noscript></head>',
   ];
   for (const html of noindex) {
     assert.equal(isNoindex(parse(html)), true, html);
@@ -144,6 +167,8 @@ test('a robots noindex is read from the parsed page, as a crawler reads it', () 
   assert.equal(isNoindex(parse('<p>x</p>'), new Map([['x-robots-tag', 'googlebot: noindex']])), true);
   assert.equal(isNoindex(parse('<p>x</p>'), new Map([['x-robots-tag', 'noarchive']])), false);
   assert.equal(isNoindex(parse('<p>x</p>'), new Map([['x-robots-tag', 'max-image-preview:none']])), false);
+  assert.equal(isNoindex(parse('<p>x</p>'), new Map([['x-robots-tag', 'max-image-preview: none, index']])), false);
+  assert.equal(isNoindex(parse('<p>x</p>'), new Map([['x-robots-tag', 'noindex nofollow']])), true);
   assert.equal(isNoindex(parse('<p>x</p>'), new Map([['x-robots-tag', 'NOINDEX, nofollow']])), true);
 });
 

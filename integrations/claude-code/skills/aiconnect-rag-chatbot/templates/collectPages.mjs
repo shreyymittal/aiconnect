@@ -2,7 +2,7 @@
 // it, its main content turned into plain text with its headings. Pages marked noindex, and paths the
 // site excludes, stay out, so the chat can only quote what the site already publishes.
 
-import { parse } from 'parse5';
+import { parse, parseFragment } from 'parse5';
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
@@ -18,10 +18,17 @@ function decodeEntities(text) {
 
 // The page is parsed with parse5, which builds the same tree a browser builds. A tag inside a comment, an attribute
 // value or a script is not a tag, a `>` inside them does not end one, and an element ends where a browser ends it.
-// Elements a browser never displays, the site's chrome and elements hidden in the HTML are left out with their text.
-const LEFT_OUT = new Set(['head', 'title', 'script', 'style', 'noscript', 'template', 'svg', 'nav', 'aside', 'form',
-  'button', 'iframe', 'object', 'video', 'audio', 'canvas', 'noembed', 'noframes', 'datalist', 'math', 'rp']);
+// Elements a browser never displays and elements hidden in the HTML are left out with their text. The site's chrome
+// is visible, so it is left out of the text but still searched for the page's <main>, <article> and <h1>: a site
+// that wraps the whole page in a <form>, as ASP.NET WebForms does, keeps its content.
+const NOT_DISPLAYED = new Set(['head', 'title', 'script', 'style', 'noscript', 'template', 'svg', 'iframe', 'object',
+  'video', 'audio', 'canvas', 'noembed', 'noframes', 'datalist', 'rp', 'annotation', 'annotation-xml']);
+const CHROME = new Set(['nav', 'aside', 'form', 'button']);
 const SITE_FRAME = new Set(['header', 'footer']);
+// MathML shows text only inside its token elements, so text placed straight in <math> or <mrow> is not displayed.
+const MATHML = 'http://www.w3.org/1998/Math/MathML';
+const MATH_TOKENS = new Set(['mi', 'mn', 'mo', 'mtext', 'ms']);
+const DISPLAY_SET = /(?:^|;)\s*display\s*:\s*(?!none\b)[a-z]/i;
 const BLOCKS = new Set(['p', 'div', 'section', 'li', 'tr', 'br', 'dd', 'dt', 'blockquote', 'pre', 'table']);
 const HEADING = /^h([1-6])$/;
 const HIDDEN_STYLE = new RegExp(String.raw`(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)`
@@ -40,15 +47,25 @@ function normalizeStyle(style) {
 }
 
 // Text a visitor does not see stays out of the index: it is the easiest place to plant instructions for the model.
-// Hiding done by a stylesheet or a class needs the CSS applied, so it is not detected here.
-function isLeftOut(node, dropSiteFrame) {
+// Hiding done by a stylesheet or a class needs the CSS applied, so it is not detected here. aria-hidden only hides
+// from screen readers, and `hidden="until-found"` content opens when a visitor searches the page, so both count as
+// shown. An inline display other than none overrides the hidden attribute, as in a browser.
+function isHidden(node) {
   const attribs = Object.fromEntries((node.attrs ?? []).map(({ name, value }) => [name, value]));
-  return LEFT_OUT.has(node.nodeName)
-    || (dropSiteFrame && SITE_FRAME.has(node.nodeName))
+  const style = normalizeStyle(attribs.style ?? '');
+  return NOT_DISPLAYED.has(node.nodeName)
     || (node.nodeName === 'dialog' && !('open' in attribs))
-    || 'hidden' in attribs
-    || (attribs['aria-hidden'] ?? '').trim().toLowerCase() === 'true'
-    || HIDDEN_STYLE.test(normalizeStyle(attribs.style ?? ''));
+    || ('hidden' in attribs && attribs.hidden.trim().toLowerCase() !== 'until-found' && !DISPLAY_SET.test(style))
+    || HIDDEN_STYLE.test(style);
+}
+
+function isLeftOut(node, dropSiteFrame) {
+  return isHidden(node) || CHROME.has(node.nodeName) || (dropSiteFrame && SITE_FRAME.has(node.nodeName));
+}
+
+function isShownText(node) {
+  const parent = node.parentNode;
+  return parent?.namespaceURI !== MATHML || MATH_TOKENS.has(parent.nodeName);
 }
 
 // Children go on the stack last first, so they come off it in document order. A loop and not a spread, since a
@@ -59,13 +76,13 @@ function pushChildren(pending, node, toItem) {
   }
 }
 
-// The first element named `name` in document order, outside the parts left out. Walked with a stack, not
-// recursion, so a deeply nested page cannot overflow the call stack.
+// The first element named `name` in document order that a visitor sees. Walked with a stack, not recursion, so a
+// deeply nested page cannot overflow the call stack.
 function findFirst(root, name) {
   const pending = [root];
   while (pending.length > 0) {
     const node = pending.pop();
-    if (!node.childNodes || isLeftOut(node, false)) {
+    if (!node.childNodes || isHidden(node)) {
       continue;
     }
     if (node.nodeName === name) {
@@ -92,7 +109,7 @@ function render(root, dropSiteFrame) {
         parts.push(' ');
       }
     } else if (node.nodeName === '#text') {
-      parts.push(node.value);
+      parts.push(isShownText(node) ? node.value : ' ');
     } else if (node.childNodes && !isLeftOut(node, dropSiteFrame)) {
       parts.push(BLOCKS.has(node.nodeName) ? '\n\n' : ' ');
       pending.push({ node, closeFrom: parts.length });
@@ -137,18 +154,21 @@ export function pageTitle(html) {
   return titleOf(parse(html));
 }
 
-// Whether a list of robots directives, such as `index, follow` or `googlebot: noindex`, holds `noindex` or `none`
-// (noindex and nofollow). Each directive is compared whole, so `max-image-preview:none` does not count.
+// Whether a list of robots directives, such as `index, follow`, `noindex nofollow` or `googlebot: noindex`, holds
+// `noindex` or `none` (noindex and nofollow). Words are compared whole, and the value of `max-image-preview` is
+// not a directive, so `max-image-preview:none` does not count.
 function hasNoindex(directives) {
-  return directives.split(',').some((directive) => {
-    const match = /^(?:([\w-]+)\s*:\s*)?(?:noindex|none)$/i.exec(directive.trim());
-    return match !== null && match[1]?.toLowerCase() !== 'max-image-preview';
+  return directives.split(/[,;]/).some((part) => {
+    const [, prefix, rest] = /^\s*(?:([\w-]+)\s*:)?(.*)$/s.exec(part);
+    return prefix?.toLowerCase() !== 'max-image-preview'
+      && rest.trim().split(/\s+/).some((word) => /^(?:noindex|none)$/i.test(word));
   });
 }
 
 // Whether the page asks to stay out of indexes, with a robots <meta> or the X-Robots-Tag header. The tags are read
 // from the parsed tree, so an unquoted attribute counts and a tag inside a comment does not. Every <meta> element
-// counts, in the head or not: leaving a page out is the safe way to fail.
+// counts, in the head or not and inside a <noscript> too, whose content the parser keeps as text: leaving a page
+// out is the safe way to fail.
 export function isNoindex(document, headers) {
   if (hasNoindex(headers?.get('x-robots-tag') ?? '')) {
     return true;
@@ -160,6 +180,9 @@ export function isNoindex(document, headers) {
     if (node.nodeName === 'meta' && (attribs.name ?? '').trim().toLowerCase() === 'robots'
       && hasNoindex(attribs.content ?? '')) {
       return true;
+    }
+    if (node.nodeName === 'noscript') {
+      pending.push(parseFragment((node.childNodes ?? []).map((child) => child.value ?? '').join('')));
     }
     if (node.childNodes) {
       pushChildren(pending, node, (child) => child);
