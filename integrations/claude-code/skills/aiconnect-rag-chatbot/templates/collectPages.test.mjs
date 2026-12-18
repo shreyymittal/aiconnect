@@ -15,6 +15,7 @@ test('elements hidden inline stay out of the text', () => {
     `<p hidden>${PLANTED}</p>`,
     `<div aria-hidden="true"><p>${PLANTED}</p></div>`,
     `<DIV STYLE="DISPLAY:NONE">${PLANTED}</DIV>`,
+    `<div style="content-visibility: hidden">${PLANTED}</div>`,
   ];
   for (const html of hidden) {
     assert.equal(htmlToText(`<main><p>Open daily.</p>${html}</main>`), 'Open daily.', html);
@@ -75,6 +76,9 @@ test('elements a browser does not display stay out', () => {
     assert.equal(htmlToText(html), 'Open daily.', tag);
   }
   assert.equal(htmlToText('<main><dialog open><p>Open daily.</p></dialog></main>'), 'Open daily.');
+  // Text placed straight in <math> is not displayed, and <rp> is the fallback a browser that shows ruby hides.
+  assert.equal(htmlToText(`<main><p>Open daily.</p><math>${PLANTED}</math></main>`), 'Open daily.');
+  assert.equal(htmlToText(`<main><p>Open <ruby>daily<rp>${PLANTED}</rp><rt>d</rt></ruby>.</p></main>`), 'Open daily d .');
 });
 
 test('a hidden <main> is not taken as the main content', () => {

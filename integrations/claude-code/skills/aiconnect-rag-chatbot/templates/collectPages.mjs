@@ -20,11 +20,12 @@ function decodeEntities(text) {
 // value or a script is not a tag, a `>` inside them does not end one, and an element ends where a browser ends it.
 // Elements a browser never displays, the site's chrome and elements hidden in the HTML are left out with their text.
 const LEFT_OUT = new Set(['head', 'title', 'script', 'style', 'noscript', 'template', 'svg', 'nav', 'aside', 'form',
-  'button', 'iframe', 'object', 'video', 'audio', 'canvas', 'noembed', 'noframes', 'datalist']);
+  'button', 'iframe', 'object', 'video', 'audio', 'canvas', 'noembed', 'noframes', 'datalist', 'math', 'rp']);
 const SITE_FRAME = new Set(['header', 'footer']);
 const BLOCKS = new Set(['p', 'div', 'section', 'li', 'tr', 'br', 'dd', 'dt', 'blockquote', 'pre', 'table']);
 const HEADING = /^h([1-6])$/;
-const HIDDEN_STYLE = /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\s*(?:!important\s*)?(?:;|$)/i;
+const HIDDEN_STYLE = new RegExp(String.raw`(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)`
+  + String.raw`|content-visibility\s*:\s*hidden)\s*(?:!important\s*)?(?:;|$)`, 'i');
 
 // The style attribute as a browser reads it: comments removed and CSS escapes decoded, so `/*x*/display:none`
 // and `displ\61y:none` hide the element too.
