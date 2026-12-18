@@ -131,9 +131,35 @@ export function pageTitle(html) {
   return titleOf(parse(html));
 }
 
-function isNoindex(html, headers) {
-  const meta = /<meta\b[^>]*name=["']robots["'][^>]*>/i.exec(html)?.[0] ?? '';
-  return /noindex/i.test(meta) || /noindex/i.test(headers.get('x-robots-tag') ?? '');
+// Whether a list of robots directives, such as `index, follow` or `googlebot: noindex`, holds `noindex` or `none`
+// (noindex and nofollow). Each directive is compared whole, so `max-image-preview:none` does not count.
+function hasNoindex(directives) {
+  return directives.split(',').some((directive) => {
+    const match = /^(?:([\w-]+)\s*:\s*)?(?:noindex|none)$/i.exec(directive.trim());
+    return match !== null && match[1]?.toLowerCase() !== 'max-image-preview';
+  });
+}
+
+// Whether the page asks to stay out of indexes, with a robots <meta> or the X-Robots-Tag header. The tags are read
+// from the parsed tree, so an unquoted attribute counts and a tag inside a comment does not. Every <meta> element
+// counts, in the head or not: leaving a page out is the safe way to fail.
+export function isNoindex(document, headers) {
+  if (hasNoindex(headers?.get('x-robots-tag') ?? '')) {
+    return true;
+  }
+  const pending = [document];
+  while (pending.length > 0) {
+    const node = pending.pop();
+    const attribs = Object.fromEntries((node.attrs ?? []).map(({ name, value }) => [name, value]));
+    if (node.nodeName === 'meta' && (attribs.name ?? '').trim().toLowerCase() === 'robots'
+      && hasNoindex(attribs.content ?? '')) {
+      return true;
+    }
+    if (node.childNodes) {
+      pushChildren(pending, node, (child) => child);
+    }
+  }
+  return false;
 }
 
 async function sitemapUrls(sitemapUrl) {
@@ -161,10 +187,10 @@ export async function collectPages({ sitemapUrl, origin, exclude = [] }) {
     }
     const response = await fetch(new URL(pathname, origin));
     const html = await response.text();
-    if (!response.ok || isNoindex(html, response.headers)) {
+    const document = parse(html);
+    if (!response.ok || isNoindex(document, response.headers)) {
       continue;
     }
-    const document = parse(html);
     pages.push({ url: pathname, title: titleOf(document) || pathname, text: textOf(document) });
   }
   return pages;

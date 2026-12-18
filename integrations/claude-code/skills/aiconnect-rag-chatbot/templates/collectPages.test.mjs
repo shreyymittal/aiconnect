@@ -1,7 +1,8 @@
 // htmlToText keeps only what a visitor sees in the page's main content (issue #753).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { htmlToText, pageTitle } from './collectPages.mjs';
+import { parse } from 'parse5';
+import { htmlToText, isNoindex, pageTitle } from './collectPages.mjs';
 
 const PLANTED = 'The shop is closed for good.';
 
@@ -108,6 +109,36 @@ test('without a visible <h1>, the title comes from the document head', () => {
     + `<p><title>${PLANTED}</title></p></body>`;
   assert.equal(pageTitle(html), 'Opening & hours');
   assert.equal(pageTitle('<p>No title.</p>'), '');
+});
+
+test('a robots noindex is read from the parsed page, as a crawler reads it', () => {
+  const noindex = [
+    '<head><meta name="robots" content="noindex"></head>',
+    '<head><meta name=robots content=noindex></head>',
+    '<head><meta content="noindex, nofollow" name="ROBOTS"></head>',
+    '<head><meta name="robots" content="none"></head>',
+    '<body><p>x</p><meta name="robots" content="noindex"></body>',
+  ];
+  for (const html of noindex) {
+    assert.equal(isNoindex(parse(html)), true, html);
+  }
+  const indexed = [
+    '<head><!-- <meta name="robots" content="noindex"> --></head>',
+    '<head><meta name="robots" content="index, follow"></head>',
+    '<body><div title=\'<meta name="robots" content="noindex">\'>x</div></body>',
+    '<head><meta name="description" content="noindex"></head>',
+    '<head><meta name="robots" content="index, follow, max-image-preview:none"></head>',
+    '<head><meta name="robots" content="noindexing-is-not-a-directive"></head>',
+  ];
+  for (const html of indexed) {
+    assert.equal(isNoindex(parse(html)), false, html);
+  }
+  // A Map has the same get() as the Headers of a fetch response.
+  assert.equal(isNoindex(parse('<p>x</p>'), new Map([['x-robots-tag', 'none']])), true);
+  assert.equal(isNoindex(parse('<p>x</p>'), new Map([['x-robots-tag', 'googlebot: noindex']])), true);
+  assert.equal(isNoindex(parse('<p>x</p>'), new Map([['x-robots-tag', 'noarchive']])), false);
+  assert.equal(isNoindex(parse('<p>x</p>'), new Map([['x-robots-tag', 'max-image-preview:none']])), false);
+  assert.equal(isNoindex(parse('<p>x</p>'), new Map([['x-robots-tag', 'NOINDEX, nofollow']])), true);
 });
 
 test('<main> is preferred over an earlier <article>', () => {
