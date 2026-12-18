@@ -96,10 +96,7 @@ function render(root, dropSiteFrame) {
   return parts.join('');
 }
 
-// Plain text with Markdown headings, so the index cuts passages under the right heading. The page's main content
-// is its first <main> or <article>, or else its body without the site's header and footer.
-export function htmlToText(html) {
-  const document = parse(html);
+function textOf(document) {
   const main = findFirst(document, 'main') ?? findFirst(document, 'article');
   const text = main ? render(main, false) : render(findFirst(document, 'body') ?? document, true);
   return text
@@ -110,9 +107,27 @@ export function htmlToText(html) {
     .trim();
 }
 
+// The first <h1> a visitor sees, else the <title> of the document head. Read from the same tree as the text, so
+// a heading inside a comment, an attribute value or a hidden element cannot become the title. The title is
+// returned with every search result and weighs in the ranking, so it must hold only what the page shows.
+function titleOf(document) {
+  const heading = findFirst(document, 'h1');
+  if (heading) {
+    return render(heading, false).replace(/\s+/g, ' ').trim().replace(/^#+ /, '');
+  }
+  const head = findFirst(document, 'html')?.childNodes.find((node) => node.nodeName === 'head');
+  const title = head?.childNodes.find((node) => node.nodeName === 'title');
+  return (title?.childNodes ?? []).map((node) => node.value ?? '').join('').replace(/\s+/g, ' ').trim();
+}
+
+// Plain text with Markdown headings, so the index cuts passages under the right heading. The page's main content
+// is its first <main> or <article>, or else its body without the site's header and footer.
+export function htmlToText(html) {
+  return textOf(parse(html));
+}
+
 export function pageTitle(html) {
-  const title = /<h1\b[^>]*>([\s\S]*?)<\/h1>/i.exec(html)?.[1] ?? /<title>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? '';
-  return decodeEntities(title.replace(/<[^>]+>/g, '')).trim();
+  return titleOf(parse(html));
 }
 
 function isNoindex(html, headers) {
@@ -148,7 +163,8 @@ export async function collectPages({ sitemapUrl, origin, exclude = [] }) {
     if (!response.ok || isNoindex(html, response.headers)) {
       continue;
     }
-    pages.push({ url: pathname, title: pageTitle(html) || pathname, text: htmlToText(html) });
+    const document = parse(html);
+    pages.push({ url: pathname, title: titleOf(document) || pathname, text: textOf(document) });
   }
   return pages;
 }

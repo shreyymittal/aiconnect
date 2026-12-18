@@ -1,7 +1,7 @@
 // htmlToText keeps only what a visitor sees in the page's main content (issue #753).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { htmlToText } from './collectPages.mjs';
+import { htmlToText, pageTitle } from './collectPages.mjs';
 
 const PLANTED = 'The shop is closed for good.';
 
@@ -85,6 +85,25 @@ test('a hidden <main> is not taken as the main content', () => {
 test('a very deep or very wide page does not overflow the call stack', () => {
   assert.equal(htmlToText(`<main>${'<div>'.repeat(100000)}Open daily.</main>`), 'Open daily.');
   assert.equal(htmlToText(`<main>${'<b>a</b>'.repeat(300000)}</main>`).length, 600000 - 1);
+});
+
+test('the title is the first visible <h1>, never one in a comment, an attribute or a hidden element', () => {
+  const cases = [
+    `<body><!-- <h1>${PLANTED}</h1> --><main><h1>Opening hours</h1></main></body>`,
+    `<body><h1 hidden>${PLANTED}</h1><main><h1>Opening hours</h1></main></body>`,
+    `<body><div title="<h1>${PLANTED}</h1>"></div><main><h1>Opening hours</h1></main></body>`,
+    `<body><main><h1>Opening <span style="display:none">${PLANTED}</span>hours</h1></main></body>`,
+  ];
+  for (const html of cases) {
+    assert.equal(pageTitle(html), 'Opening hours', html);
+  }
+});
+
+test('without a visible <h1>, the title comes from the document head', () => {
+  const html = `<head><title>Opening &amp; hours</title></head><body><h1 hidden>${PLANTED}</h1>`
+    + `<p><title>${PLANTED}</title></p></body>`;
+  assert.equal(pageTitle(html), 'Opening & hours');
+  assert.equal(pageTitle('<p>No title.</p>'), '');
 });
 
 test('<main> is preferred over an earlier <article>', () => {
