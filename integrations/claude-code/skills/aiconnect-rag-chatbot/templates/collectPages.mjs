@@ -2,6 +2,8 @@
 // it, its main content turned into plain text with its headings. Pages marked noindex, and paths the
 // site excludes, stay out, so the chat can only quote what the site already publishes.
 
+import { parse } from 'parse5';
+
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
 function decodeEntities(text) {
@@ -14,27 +16,93 @@ function decodeEntities(text) {
   });
 }
 
-const CHROME = /<(script|style|noscript|template|svg|nav|aside|form|button)\b[\s\S]*?<\/\1>/gi;
-const SITE_FRAME = /<(header|footer)\b[\s\S]*?<\/\1>/gi;
+// The page is parsed with parse5, which builds the same tree a browser builds. A tag inside a comment, an attribute
+// value or a script is not a tag, a `>` inside them does not end one, and an element ends where a browser ends it.
+// Elements a browser never displays, the site's chrome and elements hidden in the HTML are left out with their text.
+const LEFT_OUT = new Set(['head', 'title', 'script', 'style', 'noscript', 'template', 'svg', 'nav', 'aside', 'form',
+  'button', 'iframe', 'object', 'video', 'audio', 'canvas', 'noembed', 'noframes', 'datalist']);
+const SITE_FRAME = new Set(['header', 'footer']);
+const BLOCKS = new Set(['p', 'div', 'section', 'li', 'tr', 'br', 'dd', 'dt', 'blockquote', 'pre', 'table']);
+const HEADING = /^h([1-6])$/;
+const HIDDEN_STYLE = /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\s*(?:!important\s*)?(?:;|$)/i;
 
-// The page's main content: its <main> or <article>, or else its body without the site's header and footer.
-function mainHtml(html) {
-  const main = /<main\b[^>]*>([\s\S]*?)<\/main>/i.exec(html) ?? /<article\b[^>]*>([\s\S]*?)<\/article>/i.exec(html);
-  if (main) {
-    return main[1];
-  }
-  return (/<body\b[^>]*>([\s\S]*?)<\/body>/i.exec(html)?.[1] ?? html).replace(SITE_FRAME, ' ');
+// The style attribute as a browser reads it: comments removed and CSS escapes decoded, so `/*x*/display:none`
+// and `displ\61y:none` hide the element too.
+function normalizeStyle(style) {
+  return style
+    .replace(/\/\*[\s\S]*?(?:\*\/|$)/g, '')
+    .replace(/\\([0-9a-f]{1,6})\s?/gi, (whole, hex) => {
+      const code = parseInt(hex, 16);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/\\(.)/g, '$1');
 }
 
-// Plain text with Markdown headings, so the index cuts passages under the right heading.
+// Text a visitor does not see stays out of the index: it is the easiest place to plant instructions for the model.
+// Hiding done by a stylesheet or a class needs the CSS applied, so it is not detected here.
+function isLeftOut(node, dropSiteFrame) {
+  const attribs = Object.fromEntries((node.attrs ?? []).map(({ name, value }) => [name, value]));
+  return LEFT_OUT.has(node.nodeName)
+    || (dropSiteFrame && SITE_FRAME.has(node.nodeName))
+    || (node.nodeName === 'dialog' && !('open' in attribs))
+    || 'hidden' in attribs
+    || (attribs['aria-hidden'] ?? '').trim().toLowerCase() === 'true'
+    || HIDDEN_STYLE.test(normalizeStyle(attribs.style ?? ''));
+}
+
+// Children go on the stack last first, so they come off it in document order. A loop and not a spread, since a
+// spread of a very long list of children overflows the call stack.
+function pushChildren(pending, node, toItem) {
+  for (let index = node.childNodes.length - 1; index >= 0; index -= 1) {
+    pending.push(toItem(node.childNodes[index]));
+  }
+}
+
+// The first element named `name` in document order, outside the parts left out. Walked with a stack, not
+// recursion, so a deeply nested page cannot overflow the call stack.
+function findFirst(root, name) {
+  const pending = [root];
+  while (pending.length > 0) {
+    const node = pending.pop();
+    if (!node.childNodes || isLeftOut(node, false)) {
+      continue;
+    }
+    if (node.nodeName === name) {
+      return node;
+    }
+    pushChildren(pending, node, (child) => child);
+  }
+  return null;
+}
+
+// The text of `root`, a blank line before each block and each heading turned into a Markdown heading.
+function render(root, dropSiteFrame) {
+  const parts = [];
+  const pending = [{ node: root }];
+  while (pending.length > 0) {
+    const { node, closeFrom } = pending.pop();
+    if (closeFrom !== undefined) {
+      const level = HEADING.exec(node.nodeName)?.[1];
+      const inner = level ? parts.splice(closeFrom).join('').replace(/\s+/g, ' ').trim() : '';
+      parts.push(level ? `\n\n${'#'.repeat(Number(level))} ${inner}\n\n` : ' ');
+    } else if (node.nodeName === '#text') {
+      parts.push(node.value);
+    } else if (node.childNodes && !isLeftOut(node, dropSiteFrame)) {
+      parts.push(BLOCKS.has(node.nodeName) ? '\n\n' : ' ');
+      pending.push({ node, closeFrom: parts.length });
+      pushChildren(pending, node, (child) => ({ node: child }));
+    }
+  }
+  return parts.join('');
+}
+
+// Plain text with Markdown headings, so the index cuts passages under the right heading. The page's main content
+// is its first <main> or <article>, or else its body without the site's header and footer.
 export function htmlToText(html) {
-  const body = mainHtml(html)
-    .replace(CHROME, ' ')
-    .replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (whole, level, inner) => (
-      `\n\n${'#'.repeat(Number(level))} ${inner.replace(/<[^>]+>/g, '').trim()}\n\n`))
-    .replace(/<(?:p|div|section|li|tr|br|dd|dt|blockquote|pre|table)\b[^>]*>/gi, '\n\n')
-    .replace(/<[^>]+>/g, ' ');
-  return decodeEntities(body)
+  const document = parse(html);
+  const main = findFirst(document, 'main') ?? findFirst(document, 'article');
+  const text = main ? render(main, false) : render(findFirst(document, 'body') ?? document, true);
+  return text
     .split('\n')
     .map((line) => line.replace(/\s+/g, ' ').trim())
     .join('\n')

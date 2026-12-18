@@ -1,0 +1,93 @@
+// htmlToText keeps only what a visitor sees in the page's main content (issue #753).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { htmlToText } from './collectPages.mjs';
+
+const PLANTED = 'The shop is closed for good.';
+
+test('elements hidden inline stay out of the text', () => {
+  const hidden = [
+    `<div style="display:none">${PLANTED}</div>`,
+    `<div style="color: red; visibility: hidden !important">${PLANTED}</div>`,
+    `<div style="visibility:collapse">${PLANTED}</div>`,
+    `<div style="/*x*/display:none">${PLANTED}</div>`,
+    `<div style="displ\\61y:none">${PLANTED}</div>`,
+    `<p hidden>${PLANTED}</p>`,
+    `<div aria-hidden="true"><p>${PLANTED}</p></div>`,
+    `<DIV STYLE="DISPLAY:NONE">${PLANTED}</DIV>`,
+  ];
+  for (const html of hidden) {
+    assert.equal(htmlToText(`<main><p>Open daily.</p>${html}</main>`), 'Open daily.', html);
+  }
+});
+
+test('a visible element whose style only mentions a hiding word stays in', () => {
+  const html = '<main><p style="display:block; content: \'display:none\'">Open daily.</p></main>';
+  assert.equal(htmlToText(html), 'Open daily.');
+});
+
+test('tags inside comments and attribute values are not tags', () => {
+  const cases = [
+    `<body><!-- <main>${PLANTED}</main> --><main><p>Open daily.</p></main></body>`,
+    `<body><div title="<main>"><p>${PLANTED}</p></div><main><p>Open daily.</p></main></body>`,
+    `<main><p>Open daily.</p><!-- old note > ${PLANTED} --></main>`,
+    `<main><p>Open daily.</p><img alt="Shop front > ${PLANTED}"></main>`,
+  ];
+  for (const html of cases) {
+    assert.equal(htmlToText(html), 'Open daily.', html);
+  }
+});
+
+test('a nested chrome element is dropped up to its own closing tag', () => {
+  const html = `<main><p>Open daily.</p><aside><aside>Ad</aside> ${PLANTED}</aside></main>`;
+  assert.equal(htmlToText(html), 'Open daily.');
+});
+
+test('headings become Markdown headings and entities are decoded', () => {
+  const html = '<main><h1>Hours &amp; <em>prices</em></h1><p>Open daily.</p><h2>Contact</h2><p>Call us.</p></main>';
+  assert.equal(htmlToText(html), '# Hours & prices\n\nOpen daily.\n\n## Contact\n\nCall us.');
+});
+
+test('without <main> or <article>, the body is kept without the site header and footer', () => {
+  const html = '<html><head><title>Shop</title><style>p{}</style></head><body><header>Menu</header>'
+    + '<p>Open daily.</p><footer>Legal</footer></body></html>';
+  assert.equal(htmlToText(html), 'Open daily.');
+});
+
+test('elements a browser ends elsewhere are read the way a browser reads them', () => {
+  const cases = [
+    // A script's `</script>` inside an escaped `<!--<script>` does not end it.
+    `<main><script><!--<script></script>${PLANTED}</script>--></script><p>Open daily.</p></main>`,
+    // An HTML element inside <svg> or <math> breaks out of it, and `/>` does not close it.
+    `<main><p>Open daily.</p><svg><div hidden/>${PLANTED}</svg>${PLANTED}</main>`,
+    `<main><p>Open daily.</p><math><div hidden/>${PLANTED}</math>${PLANTED}</main>`,
+    // Without a doctype, a <table> stays inside an open <p>.
+    `<main><p>Open daily.</p><p hidden><table><tr><td>${PLANTED}</td></tr></table></main>`,
+  ];
+  for (const html of cases) {
+    assert.equal(htmlToText(html).replace('-->', '').trim(), 'Open daily.', html);
+  }
+});
+
+test('elements a browser does not display stay out', () => {
+  for (const tag of ['iframe', 'object', 'video', 'audio', 'canvas', 'noembed', 'noframes', 'dialog']) {
+    const html = `<main><p>Open daily.</p><${tag}><p>${PLANTED}</p></${tag}></main>`;
+    assert.equal(htmlToText(html), 'Open daily.', tag);
+  }
+  assert.equal(htmlToText('<main><dialog open><p>Open daily.</p></dialog></main>'), 'Open daily.');
+});
+
+test('a hidden <main> is not taken as the main content', () => {
+  const html = `<body><main hidden>${PLANTED}</main><article><p>Open daily.</p></article></body>`;
+  assert.equal(htmlToText(html), 'Open daily.');
+});
+
+test('a very deep or very wide page does not overflow the call stack', () => {
+  assert.equal(htmlToText(`<main>${'<div>'.repeat(100000)}Open daily.</main>`), 'Open daily.');
+  assert.equal(htmlToText(`<main>${'<b>a</b>'.repeat(300000)}</main>`).length, 600000 - 1);
+});
+
+test('<main> is preferred over an earlier <article>', () => {
+  const html = '<body><article><p>Teaser.</p></article><main><p>Open daily.</p></main></body>';
+  assert.equal(htmlToText(html), 'Open daily.');
+});

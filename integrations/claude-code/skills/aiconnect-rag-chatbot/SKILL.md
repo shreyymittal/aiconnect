@@ -39,7 +39,7 @@ From `aiconnect-hardening`, copy `templates/rateLimit.mjs` and `templates/chatPo
 
 ## Steps
 
-1. **Copy the files** above. Adjust the `@/` import alias in `mcp-route.ts` and `SiteChat.tsx` if the project uses another one.
+1. **Copy the files** above. Adjust the `@/` import alias in `mcp-route.ts` and `SiteChat.tsx` if the project uses another one. `collectPages.mjs` parses the pages with `parse5` 8 or later: add it with `npm install parse5`.
 2. **Write the policy** in `lib/ai/chatPolicy.mjs`. The instructions say what the site is, ask the model to call `search_site` before answering, to answer from the passages it returns, to link each page it uses by its path, and to point to the contact page when nothing matches. List the site's host in `allowedLinkHosts`, the site's public email in `allowedEmails`, and `search_site`, `read_page` and any internal name in `denyPatterns`. Write three to five `sampleQuestions` a real visitor asks, answered by the pages.
 3. **Build the index.** Start the site, then:
 
@@ -55,6 +55,7 @@ From `aiconnect-hardening`, copy `templates/rateLimit.mjs` and `templates/chatPo
 ## Rules
 
 - Index what the site publishes and nothing else. The chat can repeat any passage it finds.
+- `collectPages.mjs` leaves out what a browser does not display and elements hidden in the HTML itself: the `hidden` attribute, `aria-hidden="true"`, a closed `<dialog>` and an inline `display:none` or `visibility:hidden`. Text hidden by a stylesheet or a class, off-screen positioning or same-colour text needs the CSS applied, so it is indexed. Keep such text off the pages, or build the pages list from the content source instead (step 3).
 - Keep the tool results short: each one counts against the visitor's plan.
 - Cite pages by their path, or by the `url` field a result gives: the answer guard lets those links through, and stops any other.
 
