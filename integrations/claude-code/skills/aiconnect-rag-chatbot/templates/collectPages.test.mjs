@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from 'parse5';
-import { htmlToText, isNoindex, pageTitle } from './collectPages.mjs';
+import { collectPages, htmlToText, isNoindex, pageTitle } from './collectPages.mjs';
 
 const PLANTED = 'The shop is closed for good.';
 
@@ -16,6 +16,10 @@ test('elements hidden inline stay out of the text', () => {
     `<p hidden>${PLANTED}</p>`,
     `<DIV STYLE="DISPLAY:NONE">${PLANTED}</DIV>`,
     `<div style="content-visibility: hidden">${PLANTED}</div>`,
+    // The hidden attribute wins over an inline display: a reset such as Tailwind's keeps the element hidden, and
+    // revert-layer keeps it hidden even with no stylesheet.
+    `<div hidden style="display:block">${PLANTED}</div>`,
+    `<div hidden style="display:revert-layer">${PLANTED}</div>`,
   ];
   for (const html of hidden) {
     assert.equal(htmlToText(`<main><p>Open daily.</p>${html}</main>`), 'Open daily.', html);
@@ -30,8 +34,6 @@ test('a visible element whose style only mentions a hiding word stays in', () =>
 test('text a visitor sees stays in, even when it is marked for screen readers or opens on search', () => {
   // aria-hidden hides from screen readers only, as with a visible price beside a screen-reader twin.
   assert.equal(htmlToText('<main><p><span aria-hidden="true">$5/mo</span> per seat</p></main>'), '$5/mo per seat');
-  // An inline display other than none overrides the hidden attribute.
-  assert.equal(htmlToText('<main><p hidden style="display:block">Open daily.</p></main>'), 'Open daily.');
   // hidden="until-found" content opens when a visitor searches the page, as in an FAQ.
   assert.equal(htmlToText('<main><h2>FAQ</h2><div hidden="until-found">Open daily.</div></main>'),
     '## FAQ\n\nOpen daily.');
@@ -73,9 +75,11 @@ test('without <main> or <article>, the body is kept without the site header and 
 });
 
 test('elements a browser ends elsewhere are read the way a browser reads them', () => {
+  // A script's `</script>` inside an escaped `<!--<script>` does not end it, so the script runs to the second
+  // `</script>` and the `-->` after it is text, which a browser shows too.
+  assert.equal(htmlToText(`<main><script><!--<script></script>${PLANTED}</script>--></script><p>Open daily.</p></main>`),
+    '-->\n\nOpen daily.');
   const cases = [
-    // A script's `</script>` inside an escaped `<!--<script>` does not end it.
-    `<main><script><!--<script></script>${PLANTED}</script>--></script><p>Open daily.</p></main>`,
     // An HTML element inside <svg> or <math> breaks out of it, and `/>` does not close it.
     `<main><p>Open daily.</p><svg><div hidden/>${PLANTED}</svg>${PLANTED}</main>`,
     `<main><p>Open daily.</p><math><div hidden/>${PLANTED}</math>${PLANTED}</main>`,
@@ -83,7 +87,7 @@ test('elements a browser ends elsewhere are read the way a browser reads them', 
     `<main><p>Open daily.</p><p hidden><table><tr><td>${PLANTED}</td></tr></table></main>`,
   ];
   for (const html of cases) {
-    assert.equal(htmlToText(html).replace('-->', '').trim(), 'Open daily.', html);
+    assert.equal(htmlToText(html), 'Open daily.', html);
   }
 });
 
@@ -175,4 +179,36 @@ test('a robots noindex is read from the parsed page, as a crawler reads it', () 
 test('<main> is preferred over an earlier <article>', () => {
   const html = '<body><article><p>Teaser.</p></article><main><p>Open daily.</p></main></body>';
   assert.equal(htmlToText(html), 'Open daily.');
+});
+
+test('collectPages titles each page and leaves out the pages a site keeps out of indexes', async (t) => {
+  const pages = {
+    '/hours': { body: '<head><title>Shop</title></head><body><main><h1>Opening hours</h1><p>Open daily.</p></main></body>' },
+    '/about': { body: '<body><main><p>We sell tea.</p></main></body>' },
+    '/private': { body: '<body><main><h1>Staff rota</h1></main></body>', headers: { 'X-Robots-Tag': 'noindex' } },
+    '/menu': {
+      body: `<head><!-- <meta name="robots" content="noindex"> --></head><body><h1 hidden>${PLANTED}</h1>`
+        + '<main><h1>Menu</h1><p>Tea is 3 euros.</p></main></body>',
+    },
+    '/gone': { body: '<body><main><h1>Not found</h1></main></body>', status: 404 },
+    '/account/orders': { body: '<body><main><h1>Your orders</h1></main></body>' },
+  };
+  const sitemap = `<?xml version="1.0"?><urlset>${Object.keys(pages)
+    .map((path) => `<url><loc>https://shop.example${path}</loc></url>`).join('')}</urlset>`;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const { pathname } = new URL(url);
+    if (pathname === '/sitemap.xml') {
+      return new Response(sitemap);
+    }
+    const page = pages[pathname];
+    return new Response(page.body, { status: page.status ?? 200, headers: page.headers });
+  });
+  const collected = await collectPages({
+    sitemapUrl: 'http://localhost:4321/sitemap.xml', origin: 'http://localhost:4321', exclude: ['/account'],
+  });
+  assert.deepEqual(collected, [
+    { url: '/hours', title: 'Opening hours', text: '# Opening hours\n\nOpen daily.' },
+    { url: '/about', title: '/about', text: 'We sell tea.' },
+    { url: '/menu', title: 'Menu', text: '# Menu\n\nTea is 3 euros.' },
+  ]);
 });

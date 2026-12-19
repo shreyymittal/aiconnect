@@ -28,7 +28,6 @@ const SITE_FRAME = new Set(['header', 'footer']);
 // MathML shows text only inside its token elements, so text placed straight in <math> or <mrow> is not displayed.
 const MATHML = 'http://www.w3.org/1998/Math/MathML';
 const MATH_TOKENS = new Set(['mi', 'mn', 'mo', 'mtext', 'ms']);
-const DISPLAY_SET = /(?:^|;)\s*display\s*:\s*(?!none\b)[a-z]/i;
 const BLOCKS = new Set(['p', 'div', 'section', 'li', 'tr', 'br', 'dd', 'dt', 'blockquote', 'pre', 'table']);
 const HEADING = /^h([1-6])$/;
 const HIDDEN_STYLE = new RegExp(String.raw`(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)`
@@ -49,13 +48,15 @@ function normalizeStyle(style) {
 // Text a visitor does not see stays out of the index: it is the easiest place to plant instructions for the model.
 // Hiding done by a stylesheet or a class needs the CSS applied, so it is not detected here. aria-hidden only hides
 // from screen readers, and `hidden="until-found"` content opens when a visitor searches the page, so both count as
-// shown. An inline display other than none overrides the hidden attribute, as in a browser.
+// shown. An element with the hidden attribute stays out whatever its inline display says: many sites ship a reset,
+// such as Tailwind's `[hidden] { display: none !important }`, that keeps it hidden, and the stylesheet is not
+// applied here. A site that shows such an element through its inline style loses that text, the safe way to fail.
 function isHidden(node) {
   const attribs = Object.fromEntries((node.attrs ?? []).map(({ name, value }) => [name, value]));
   const style = normalizeStyle(attribs.style ?? '');
   return NOT_DISPLAYED.has(node.nodeName)
     || (node.nodeName === 'dialog' && !('open' in attribs))
-    || ('hidden' in attribs && attribs.hidden.trim().toLowerCase() !== 'until-found' && !DISPLAY_SET.test(style))
+    || ('hidden' in attribs && attribs.hidden.trim().toLowerCase() !== 'until-found')
     || HIDDEN_STYLE.test(style);
 }
 

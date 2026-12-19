@@ -55,7 +55,7 @@ From `aiconnect-hardening`, copy `templates/rateLimit.mjs` and `templates/chatPo
 ## Rules
 
 - Index what the site publishes and nothing else. The chat can repeat any passage it finds.
-- `collectPages.mjs` leaves out what a browser does not display and elements hidden in the HTML itself: the `hidden` attribute, a closed `<dialog>` and an inline `display:none`, `visibility:hidden` or `content-visibility:hidden`. Text marked `aria-hidden="true"` is still shown to sighted visitors, so it is indexed. Text hidden by a stylesheet or a class, off-screen positioning or same-colour text needs the CSS applied, so it is indexed. Keep such text off the pages, or build the pages list from the content source instead (step 3).
+- `collectPages.mjs` leaves out what a browser does not display and elements hidden in the HTML itself: the `hidden` attribute (whatever the inline style says, since a CSS reset often keeps it hidden), a closed `<dialog>` and an inline `display:none`, `visibility:hidden` or `content-visibility:hidden`. Text marked `aria-hidden="true"` is still shown to sighted visitors, so it is indexed. Text hidden by a stylesheet or a class, off-screen positioning or same-colour text needs the CSS applied, so it is indexed. Keep such text off the pages, or build the pages list from the content source instead (step 3).
 - Keep the tool results short: each one counts against the visitor's plan.
 - Cite pages by their path, or by the `url` field a result gives: the answer guard lets those links through, and stops any other.
 
