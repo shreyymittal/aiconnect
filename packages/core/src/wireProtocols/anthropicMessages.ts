@@ -155,6 +155,26 @@ function partOf(block: WireBlock): ContentPart {
   throw unsupported(`${block.type} content`);
 }
 
+// A search result: the passages a search found, with their title and their source. The chat format has no part for
+// it, so it reads as one JSON document, as McpToolSource writes a block it has no part for (mcpToolResult.ts), and
+// the model reads where each passage comes from. Its `citations` setting is left out, as a document block's is.
+function searchResultPart(block: WireBlock): ContentPart {
+  const passages = blocksOf(block.content, 'search_result.content').map((passage) => {
+    if (passage.type !== 'text') {
+      throw unsupported(`${passage.type} content inside a search result`);
+    }
+    return optionalText(passage.text, 'search_result.content.text') ?? '';
+  });
+  const title = optionalText(block.title, 'search_result.title');
+  const source = optionalText((block as { source?: unknown }).source, 'search_result.source');
+  return { type: 'text', text: JSON.stringify({ type: 'search_result', title, source, content: passages.join('\n') }) };
+}
+
+// A block of a user turn or of a tool result, where Anthropic takes a search result as well.
+function userPartOf(block: WireBlock): ContentPart {
+  return block.type === 'search_result' ? searchResultPart(block) : partOf(block);
+}
+
 // A failed tool's result, with the tool error's prefix before its text and its images after.
 function failedResult(result: string | ToolResultPart[]): string | ToolResultPart[] {
   if (typeof result === 'string') {
@@ -167,12 +187,12 @@ function failedResult(result: string | ToolResultPart[]): string | ToolResultPar
 function readUser(blocks: WireBlock[], names: Map<string, string>): ChatMessage[] {
   const results = blocks.filter((block) => block.type === 'tool_result').map((block): ChatMessage => {
     const toolCallId = block.tool_use_id ?? '';
-    const result = toolResultContent(blocksOf(block.content).map(partOf));
+    const result = toolResultContent(blocksOf(block.content).map(userPartOf));
     // A result the SDK marks as an error reads as the conversation loop writes a failed tool's.
     const content = block.is_error ? failedResult(result) : result;
     return { role: 'tool', toolCallId, name: toolNameOf(names, toolCallId), content };
   });
-  const parts = blocks.filter((block) => block.type !== 'tool_result').map(partOf);
+  const parts = blocks.filter((block) => block.type !== 'tool_result').map(userPartOf);
   return parts.length ? [...results, { role: 'user', content: userContent(parts) }] : results;
 }
 

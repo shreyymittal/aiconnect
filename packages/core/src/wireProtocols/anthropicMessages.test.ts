@@ -190,3 +190,45 @@ test('the text blocks of the system prompt reach the model as paragraphs, so ins
     role: 'system', content: 'You are the bookshop assistant.\n\nCatalog: Dune, 12 EUR',
   });
 });
+
+const SEARCH_RESULT = {
+  type: 'search_result',
+  source: 'https://example.com/returns',
+  title: 'Return policy',
+  content: [{ type: 'text', text: 'Items can be returned within 30 days.' }, { type: 'text', text: 'Sale items: 14.' }],
+  citations: { enabled: true },
+};
+
+const SEARCH_RESULT_TEXT = JSON.stringify({
+  type: 'search_result',
+  title: 'Return policy',
+  source: 'https://example.com/returns',
+  content: 'Items can be returned within 30 days.\nSale items: 14.',
+});
+
+test('a search result reaches the model with its title and source, in a user turn and in a tool result', () => {
+  const asked = read({
+    messages: [{ role: 'user', content: [SEARCH_RESULT, { type: 'text', text: 'How long do I have?' }] }],
+  });
+  assert.deepEqual(asked.request.messages, [{
+    role: 'user',
+    content: [{ type: 'text', text: SEARCH_RESULT_TEXT }, { type: 'text', text: 'How long do I have?' }],
+  }]);
+  const searched = read({
+    messages: [
+      { role: 'user', content: 'How long do I have?' },
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'c1', name: 'search_docs', input: { query: 'refund' } }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c1', content: [SEARCH_RESULT] }] },
+    ],
+  });
+  assert.deepEqual(searched.request.messages.at(-1), {
+    role: 'tool', toolCallId: 'c1', name: 'search_docs', content: SEARCH_RESULT_TEXT,
+  });
+});
+
+test('a search result whose content holds anything but text blocks is refused with a 400', () => {
+  const withImage = { ...SEARCH_RESULT, content: [IMAGE] };
+  assert.throws(() => read({ messages: [{ role: 'user', content: [withImage] }] }), {
+    status: 400, message: 'AI Wallet does not take image content inside a search result',
+  });
+});

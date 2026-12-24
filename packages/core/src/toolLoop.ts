@@ -7,7 +7,7 @@
 // the text stops reaching the page, the model's answer is cut, and the loop throws a `GuardStop`. The
 // pieces before that one already reached the page, and the visitor's browser holds the whole answer:
 // what must stay out of a visitor's reach is held back on the site's server (see `checkToolResult`). An answer
-// that reached its token limit while it wrote tool calls runs none of them and ends with `answer_interrupted`,
+// its token limit cut or the provider's filter stopped runs none of its tool calls and ends with `answer_interrupted`,
 // as does an answer that ends without any text where the visitor expects one. A tool's images reach the model
 // only with `toolImages`, drawn again and within one budget per request (toolResults.ts); without it, the model
 // reads a text stand in for each one, and so does `onToolResult`. With `approval`, each call the loop may run passes
@@ -223,10 +223,17 @@ function toolsFailed(error: unknown): WalletRequestError {
 }
 
 // An answer that reached its token limit with tool calls was cut while it wrote them, so the arguments of the
-// last one at least are unfinished. None of its calls runs.
+// last one at least are unfinished. One the provider's filter stopped was declined, whole calls included. None of
+// their calls runs.
 function refuseCutToolCalls({ message, finishReason }: ChatResponse): void {
-  if (finishReason === 'length' && message.toolCalls?.length) {
+  if (!message.toolCalls?.length) {
+    return;
+  }
+  if (finishReason === 'length') {
     throw interrupted('The answer reached its token limit in the middle of a tool call');
+  }
+  if (finishReason === 'contentFilter') {
+    throw interrupted('The provider\'s filter stopped the answer after it asked for a tool call');
   }
 }
 
@@ -387,12 +394,20 @@ async function answerWaitingCalls(run: ConversationRun,
   catalog: (source: ToolSource) => Promise<ToolDefinition[]>): Promise<void> {
   const { tools, messages } = run.options;
   const waiting = waitingCalls(messages);
-  const resumed = tools ? resumeWaiting(tools, waiting, run) : new Map<string, null>();
-  const held = waiting.filter((call) => resumed.get(call.id));
-  run.added.push(...unheldResults(waiting.filter((call) => !resumed.get(call.id))));
-  if (tools && held.length > 0) {
-    const definitions = await untilStopped(catalog(tools), run.signal);
-    run.added.push(...await answerToolCalls(run, held, { source: tools, definitions }, resumed));
+  const failed = new AbortController();
+  try {
+    const resumed = tools ? resumeWaiting(tools, waiting, run, failed.signal) : new Map<string, null>();
+    const held = waiting.filter((call) => resumed.get(call.id));
+    run.added.push(...unheldResults(waiting.filter((call) => !resumed.get(call.id))));
+    if (tools && held.length > 0) {
+      const definitions = await untilStopped(catalog(tools), run.signal);
+      run.added.push(...await answerToolCalls(run, held, { source: tools, definitions }, resumed));
+    }
+  } catch (error) {
+    // The waits already started would otherwise go on after the turn has rejected. A reason that is no `AbortError`
+    // stops them and leaves their tasks on the server, for a later run to resume (types.ts).
+    failed.abort(new Error('the turn failed before this call had its result'));
+    throw error;
   }
 }
 
