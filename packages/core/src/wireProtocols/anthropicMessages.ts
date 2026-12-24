@@ -18,7 +18,7 @@ import type {
 } from '../types.ts';
 import { toolError } from '../toolError.ts';
 import { toolResultText } from '../toolResults.ts';
-import type { WalletRequestError } from '../walletProvider.ts';
+import { WalletRequestError } from '../walletProvider.ts';
 import type { EventWriter } from './eventStream.ts';
 import type { WalletAnswer } from './walletAnswer.ts';
 import {
@@ -79,13 +79,17 @@ const HONOURED = new Set([
   'stop_sequences', 'stream',
 ]);
 
-// The model is the one the visitor picked for the site in the wallet. The next fields tag, bill, cache or place the
-// request on Anthropic's side. `thinking` gives the model a budget of tokens to think, and `top_k` narrows its
+// The model is the one the visitor picked for the site in the wallet. The next fields tag, bill, cache, place or speed
+// up the request on Anthropic's side. `thinking` gives the model a budget of tokens to think, and `top_k` narrows its
 // sampling: the model answers on the thinking effort the visitor set in the wallet and on its account's defaults, and
-// its answer holds no thinking blocks.
+// its answer holds no thinking blocks. `thread` asks Anthropic to keep the conversation (see `readThread`).
 const IGNORED = new Set([
-  'model', 'metadata', 'service_tier', 'cache_control', 'inference_geo', 'thinking', 'top_k',
+  'model', 'metadata', 'service_tier', 'cache_control', 'inference_geo', 'speed', 'thinking', 'top_k', 'thread',
 ]);
+
+// The refusal of a request that continues a thread. AiConnect.fetch writes an error from its message and its status
+// (walletFetch.ts), so the error body tells this one by its message.
+const THREAD_NOT_FOUND = 'AI Wallet keeps no thread: send the whole conversation again';
 
 const FIELDS: RequestFields = { honoured: HONOURED, ignored: IGNORED };
 
@@ -259,8 +263,24 @@ function readFormat(format: OutputFormat | null | undefined): ResponseFormat | u
   return { type: 'json', schema: format.schema };
 }
 
+// The Anthropic SDK's toolRunner keeps the conversation in a thread: its first request creates one, and the next ones
+// continue it with only the new messages. A request that creates a thread still holds the whole conversation, so
+// it is read as it is. The wallet keeps no thread, so a request that continues one gets the answer Anthropic gives for
+// a thread it lost, a 404 whose `error_code` is `thread_not_found`, and the SDK sends the whole conversation again.
+function readThread(value: { type?: unknown } | null | undefined): void {
+  const thread = objectField(value, 'thread');
+  const type = optionalText(thread?.type, 'thread.type');
+  if (type === 'continue') {
+    throw new WalletRequestError(THREAD_NOT_FOUND, 404);
+  }
+  if (thread && type !== 'create') {
+    throw unsupported(`a thread of type ${type ?? 'none'}`);
+  }
+}
+
 function read(raw: Record<string, unknown>): WireRequest {
   refuseUnlistedFields(raw, FIELDS);
+  readThread(raw.thread as { type?: unknown } | null | undefined);
   const body = raw as MessagesBody;
   const messages = readMessages(body);
   const tools = readTools(body.tools);
@@ -371,6 +391,9 @@ const ANTHROPIC_ERROR_TYPES: Record<number, string> = {
 
 function errorBody(error: WalletRequestError) {
   const type = ANTHROPIC_ERROR_TYPES[error.status] ?? errorType(error.status);
+  if (error.message === THREAD_NOT_FOUND) {
+    return { type: 'error', error: { type, message: error.message, details: { error_code: 'thread_not_found' } } };
+  }
   return { type: 'error', error: { type, message: error.message } };
 }
 

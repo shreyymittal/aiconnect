@@ -92,6 +92,22 @@ test('an error has Anthropic\'s shape and type for its status, and a stream repo
   });
 });
 
+test('a thread created is read as the request it holds, and one continued gets the 404 of a thread not found', () => {
+  assert.deepEqual(read({ messages: QUESTION, thread: { type: 'create' } }), read({ messages: QUESTION }));
+  const continued = { messages: QUESTION, thread: { type: 'continue', previous_message_id: 'msg_1' } };
+  const message = 'AI Wallet keeps no thread: send the whole conversation again';
+  assert.throws(() => read(continued), { status: 404, message });
+  assert.deepEqual(anthropicMessages.error(new WalletRequestError(message, 404)), {
+    type: 'error', error: { type: 'not_found_error', message, details: { error_code: 'thread_not_found' } },
+  });
+  assert.throws(() => read({ messages: QUESTION, thread: { type: 'fork' } }), {
+    status: 400, message: 'AI Wallet does not take a thread of type fork',
+  });
+  assert.throws(() => read({ messages: QUESTION, thread: 'create' }), {
+    status: 400, message: 'The field thread of the request is not an object',
+  });
+});
+
 const COVER_CALL = { role: 'assistant', content: [{ type: 'tool_use', id: 'c1', name: 'cover', input: {} }] };
 const IMAGE = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBO' } };
 
