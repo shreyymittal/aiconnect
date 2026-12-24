@@ -46,6 +46,11 @@ test('an Escape pressed inside a site\'s open popover belongs to the popover', (
   assert.equal(escapeOwnedElsewhere(press([node(), menu, node()]), layer()), true);
 });
 
+test('an Escape pressed inside a site\'s manual popover, which Escape does not close, belongs to the module', () => {
+  const banner = { ...node(':popover-open'), popover: 'manual' };
+  assert.equal(escapeOwnedElsewhere(press([node(), banner, node()]), layer()), false);
+});
+
 test('a modal dialog or a popover inside the module leaves the Escape to the module', () => {
   const dialog = node('dialog:modal');
   const menu = node(':popover-open');

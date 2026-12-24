@@ -1,9 +1,9 @@
 ---
 name: aiconnect-integrate
-description: Add AI Connect to a website so its AI features run on each visitor's own AI plan (ChatGPT, Claude, Gemini and others) through the AI Wallet browser extension or the TensorPass app, or on the visitor's OpenRouter or TensorPass account without them, with no API key on the server and no inference bill. Sets up the site's public TensorPass site key through the account MCP server at plan.tensorpass.app. Use when adding an AI chat, an AI mode or an assistant to a React, Next.js or plain JavaScript site with AI Connect, when moving a site that already uses the OpenAI SDK, the Anthropic SDK, Google Gen AI, the Vercel AI SDK, LangChain, LlamaIndex or Mastra onto the visitor's own AI, or when the user mentions AI Connect, AI Wallet, AiConnectProvider, AiChatPanel, AiChatPopup, AiChatInline, AiChatPage, AiSearch, aiconnect-chat, useAiChat, McpToolSource or aiconnect.fetch.
+description: Add AI Connect to a website so its AI features run on each visitor's own AI plan (ChatGPT, Claude, Gemini and others) through the AI Wallet browser extension or the TensorPass app, or on the visitor's OpenRouter or TensorPass account without them, with no API key on the server and no inference bill. Sets up the site's public TensorPass site key, which every site needs for the free answers, Sign in with TensorPass, Explore and the connector for Claude and ChatGPT, through the account MCP server at plan.tensorpass.app. Use when adding an AI chat, an AI mode or an assistant to a React, Next.js or plain JavaScript site with AI Connect, when moving a site that already uses the OpenAI SDK, the Anthropic SDK, Google Gen AI, the Vercel AI SDK, LangChain, LlamaIndex or Mastra onto the visitor's own AI, or when the user mentions AI Connect, AI Wallet, AiConnectProvider, AiChatPanel, AiChatPopup, AiChatInline, AiChatPage, AiSearch, aiconnect-chat, useAiChat, McpToolSource or aiconnect.fetch.
 metadata:
   author: TensorPass
-  version: "0.4.19"
+  version: "0.4.22"
 ---
 
 # Add AI Connect to a site
@@ -32,30 +32,22 @@ Read the project's `package.json`. If it depends on `openai`, `@anthropic-ai/sdk
 
    `@tensorpass/aiconnect-react` brings `@tensorpass/aiconnect-design` with it. Plain JavaScript installs `@tensorpass/aiconnect` alone.
 
-2. Create one client and wrap the app. Import the connect window's stylesheet once.
+2. Set up the site key before you write the client. Every site needs one. From version 0.1.25 of the SDK the key turns on four things for the site:
 
-   ```tsx
-   import { AiConnect } from '@tensorpass/aiconnect';
-   import { AiConnectProvider } from '@tensorpass/aiconnect-react';
-   import '@tensorpass/aiconnect-react/styles.css';
+   - **The free answers**: a visitor who has neither AI Wallet nor a signed in account gets 3 answers in 24 hours on the site, then the invitation to sign in.
+   - **Sign in with TensorPass** in the connect window, beside Sign in with OpenRouter.
+   - **The listing in Explore**, the suggestions of sites in the TensorPass app.
+   - **The connector**: TensorPass's connector for Claude and ChatGPT reaches the site's MCP tools at the address the page announces with the key.
 
-   const client = new AiConnect();
+   On an admin panel, a back office or any page behind the site's own login, build the client with `freeAnswers: false` (`free-answers="false"` on the Web Components). Its questions and tool results carry the site's own data, which the free answers would send to free models whose providers may train on them. The page keeps the sign in, Explore and the connector.
 
-   root.render(
-     <AiConnectProvider client={client}>
-       <App />
-     </AiConnectProvider>,
-   );
-   ```
-
-   A visitor who approved the site before is connected a moment after the page loads, with no click.
-
-3. Set up the site key, which turns on Sign in with TensorPass for visitors without the wallet. The wallet path and Sign in with OpenRouter work without it, so a site that does not offer the TensorPass sign in skips this step.
+   A client built without the key writes a warning to the browser's console. Do not skip this step. When the developer cannot sign in to TensorPass now, finish the other steps, then tell them the integration stays incomplete until the key is set. Give them the command `npx @tensorpass/aiconnect site-key <domain>` and the page https://plan.tensorpass.app/sites.
 
    - If the TensorPass account MCP server is not among your MCP servers, add it, then ask the developer to sign in when the browser opens. In Claude Code: `claude mcp add --transport http tensorpass https://plan.tensorpass.app/mcp`, then `/mcp` to sign in. In Codex: a `[mcp_servers.tensorpass]` table with `url = "https://plan.tensorpass.app/mcp"` in `~/.codex/config.toml`, then `codex mcp login tensorpass`.
-   - Ask the developer for the site's production domain, such as `shop.example`, if the project does not name it. Ask for the site's category in Explore, the TensorPass app's suggestions of sites, among `shopping`, `food`, `travel`, `finance`, `news`, `learning`, `productivity`, `developers`, `entertainment` and `health`, and one line on what a visitor does on the site with its AI. Call `create_site_key` with `{ "domain": "shop.example", "category": "shopping", "line": "..." }` once they approved the sign in. The tool reads the site's name and icon from its pages and says what the listing still lacks. Call `list_site_keys` first and reuse a key the account already holds for that domain. Explore lists the site once its domain states the key, so add the line `tensorpass-key=<key>` to `public/.well-known/tensorpass-site.txt`, or to the path the framework serves as `https://<domain>/.well-known/tensorpass-site.txt`. The developer can publish the same line as a TXT record named `_tensorpass.<domain>` in place of the file. A key in the page alone lists nothing.
+   - Ask the developer for the site's production domain, such as `shop.example`, if the project does not name it. Ask for the site's category in Explore, the TensorPass app's suggestions of sites, among `shopping`, `food`, `travel`, `finance`, `news`, `learning`, `productivity`, `developers`, `entertainment` and `health`, and one line on what a visitor does on the site with its AI. Call `create_site_key` with `{ "domain": "shop.example", "category": "shopping", "line": "..." }` once they approved the sign in. The tool reads the site's name and icon from its pages and says what the listing still lacks. Call `list_site_keys` first and reuse a key the account already holds for that domain.
    - Without an MCP client, run `npx @tensorpass/aiconnect site-key shop.example`. It opens TensorPass's sign in in the developer's browser and prints the address too; give it to the developer when no browser opens. The command prints the key once they approve.
    - The developer can also create the key by hand: signed in at https://plan.tensorpass.app/sites, the page Your sites creates, copies and revokes keys. Send them there when they prefer it to the agent.
+   - Whichever way the key was created, publish it on the domain. Explore lists the site only once its domain states the key. Add the line `tensorpass-key=<key>` to `public/.well-known/tensorpass-site.txt`, or to the path the framework serves as `https://<domain>/.well-known/tensorpass-site.txt`. The developer can publish the same line as a TXT record named `_tensorpass.<domain>` in place of the file. TensorPass lists nothing for a key that appears in the page alone.
    - Write the key to the stack's env file and pass it to the client. The key starts with `tpk_` and is public, so it belongs in the browser bundle:
 
      | Stack | Env file line | Client |
@@ -70,6 +62,24 @@ Read the project's `package.json`. If it depends on `openai`, `@anthropic-ai/sdk
    - Give the sign ins a return page that does nothing else, and pass it as `signInCallback`, so the popup never loads the whole site. In Next.js, add `app/aiconnect/callback/page.tsx` with `robots` set to noindex, rendering a client component that calls `finishSignIn()` from `@tensorpass/aiconnect/callback` in a `useEffect`, and build the client with `new AiConnect({ siteKey, signInCallback: '/aiconnect/callback' })`. In Vite, add a second HTML entry, such as `callback.html`, whose module script imports and calls `finishSignIn()`. For Web Components, serve a static page with `<script src="/aiconnect-callback.js"></script>` (built beside the elements script) and set `data-sign-in-callback` on the elements script.
    - The provider returns to that page with `code` and `state` (or `error` and `state`) in the query string, as OAuth 2 with PKCE does, and the page that started the sign in receives them too when the browser blocks the popup. The client removes them from the address as it reads them. A project whose rules forbid query strings records an exception for these three parameters on those pages.
    - The key works on the domain and on `http://localhost` and `http://127.0.0.1` at once. The domain proof (`start_domain_proof`, `check_domain_proof`) is for the revenue share payouts only: offer it, and skip it unless the developer wants the payouts. The proof and the balance are also on https://plan.tensorpass.app/sites.
+
+3. Create one client with the site key and wrap the app. Import the connect window's stylesheet once. Read the key from the env variable of step 2's table for the stack; Next.js reads `process.env.NEXT_PUBLIC_TENSORPASS_SITE_KEY` as below.
+
+   ```tsx
+   import { AiConnect } from '@tensorpass/aiconnect';
+   import { AiConnectProvider } from '@tensorpass/aiconnect-react';
+   import '@tensorpass/aiconnect-react/styles.css';
+
+   const client = new AiConnect({ siteKey: process.env.NEXT_PUBLIC_TENSORPASS_SITE_KEY });
+
+   root.render(
+     <AiConnectProvider client={client}>
+       <App />
+     </AiConnectProvider>,
+   );
+   ```
+
+   A visitor who approved the site before is connected a moment after the page loads, with no click.
 
 4. Add an interface module where the AI feature goes. Each module runs the conversation on the visitor's AI, calls the site's MCP tools, streams the answer, shows each tool call while it runs, names the account that answers, offers Stop, and shows the connect or install step until the visitor's AI is connected. Pick the form that fits the site:
 
@@ -91,7 +101,7 @@ Read the project's `package.json`. If it depends on `openai`, `@anthropic-ai/sdk
    }
    ```
 
-   Every module takes `system`, `mcp` (or `tools`, a tool source built once outside render functions, such as `new McpToolSource('/api/mcp', 'My site', { fetch })` when the site's login is a bearer token the page must add to each request), `title`, `intro`, `placeholder`, `suggestions`, `toolLabels` (a plain name per tool), `renderToolResults(turn, { attachments })`, which draws a turn's tool results as the site's own cards and receives every file the visitor added so far (a card that sends a request with the visitor's photos reads them there), `credit`, the TensorPass mark and the line "AI features powered by TensorPass" under the question box in the page's language, linked to TensorPass with the site's host as the source and left out inside the TensorPass app's own browser, kept in Chrome on Android answered by the app (`credit={{ href }}` points the link at the site's own page; `<aiconnect-chat credit>` and `<aiconnect-search credit>` take it as an attribute), `footer`, the site's own line beside it such as a privacy note (nothing is drawn without it; `<aiconnect-chat>` takes a child with `slot="footer"`), and `attachments`, which lets the visitor drop, paste or attach images, PDFs and text files and dictate a question (`attachments={{}}` takes every kind; see `/docs/modules/attachments`). The panel, the popup and the full page also take `open`, `onOpenChange` and `hideLauncher`, for a site that opens them from a button of its own. On a phone the panel and the popup take the whole screen and hold the page's scroll and position while they are open, and the full page mode does so on every screen, so the site adds no scroll lock of its own around them. The provider's `locale` (`en`, `fr`, `he`) sets their language. Every chat keeps its conversation for the tab's visit, so the chat of the next page takes it back: give two chats of one page different forms or different instructions. See `/docs/modules`.
+   Every module takes `system`, `mcp` (or `tools`, a tool source built once outside render functions, such as `new McpToolSource('/api/mcp', 'My site', { fetch })` when the site's login is a bearer token the page must add to each request), `title`, `intro`, `placeholder`, `suggestions`, `toolLabels` (a plain name per tool), `renderToolResults(turn, { attachments })`, which draws a turn's tool results as the site's own cards and receives every file the visitor added so far (a card that sends a request with the visitor's photos reads them there), `credit`, the TensorPass mark and the line "AI features powered by TensorPass" under the question box in the page's language, linked to TensorPass with the site's host as the source and left out inside the TensorPass app's own browser, kept in Chrome on Android answered by the app (`credit={{ href }}` points the link at the site's own page; `<aiconnect-chat credit>` and `<aiconnect-search credit>` take it as an attribute), `footer`, the site's own line beside it such as a privacy note (nothing is drawn without it; `<aiconnect-chat>` takes a child with `slot="footer"`), and `attachments`, which lets the visitor drop, paste or attach images, PDFs and text files and dictate a question (`attachments={{}}` takes every kind; see `/docs/modules/attachments`). A file the visitor attaches, such as a list someone else wrote, can ask the model for a tool call, as a tool's result can, so a site that turns attachments on and has a tool that writes data or spends money needs an approval rule for that tool (step 9). The panel, the popup and the full page also take `open`, `onOpenChange` and `hideLauncher`, for a site that opens them from a button of its own. On a phone the panel and the popup take the whole screen and hold the page's scroll and position while they are open, and the full page mode does so on every screen, so the site adds no scroll lock of its own around them. The provider's `locale` (`en`, `fr`, `he`) sets their language. Every chat keeps its conversation for the tab's visit, so the chat of the next page takes it back: give two chats of one page different forms or different instructions. See `/docs/modules`.
 
 5. For an interface the modules do not cover, build it on `useAiChat` and `useAiConnect` instead.
 
@@ -180,7 +190,7 @@ Read the project's `package.json`. If it depends on `openai`, `@anthropic-ai/sdk
 
 `AiConnect` exposes `fetch`, a function the AI SDKs accept in their options. It answers the SDK's requests through the visitor's wallet, in the SDK's own protocol, streamed or whole, so the SDK's tool loop, structured output and errors keep working. The wallet ignores the model the code names and the API key, which `sdkOptions` sets to the placeholder `aiwallet`.
 
-1. Do steps 1 to 3 above: the packages, one `AiConnect` client with `AiConnectProvider`, and the site key when the site offers the TensorPass sign in. Add an entry point that calls `openPicker` from `useAiConnect`, since a request from a site the visitor has not connected fails with status 401.
+1. Do steps 1 to 3 above: the packages, the site key, and one `AiConnect` client built with the key inside `AiConnectProvider`. Add an entry point that calls `openPicker` from `useAiConnect`, since a request from a site the visitor has not connected fails with status 401.
 2. Find where the SDK's client is built and change only its options:
 
    | SDK | Client |
@@ -203,16 +213,17 @@ Read the project's `package.json`. If it depends on `openai`, `@anthropic-ai/sdk
 ## Next.js
 
 - Put the provider and every component using the hooks in files that start with `'use client'`.
-- `new AiConnect()` built during the server render sends no request and stays in the `checking` state; the provider renders `checking` on the server and in the hydration, then switches to the browser's state. No extra guard is needed.
+- `new AiConnect({ siteKey })` built during the server render sends no request and stays in the `checking` state; the provider renders `checking` on the server and in the hydration, then switches to the browser's state. No extra guard is needed.
 - `new McpToolSource('/api/mcp')` at module level runs during the server render too. There it keeps the relative address and sends no request, and the browser builds its own source against the page.
 - Relay `/api/mcp` to the MCP server when it runs on another host, so the browser only talks to the site's origin. `/docs/guides/mcp-tools` shows the relay route.
 
 ## Plain JavaScript and WordPress pages
 
-Without React, load the modules as Web Components with one script tag, then write the elements where they go. Each element reads the tools from the site's MCP server.
+Without React, load the modules as Web Components with one script tag that carries the site key of step 2 as `data-site-key`, then write the elements where they go. Each element reads the tools from the site's MCP server.
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@tensorpass/aiconnect-elements@0.1/dist/aiconnect-elements.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorpass/aiconnect-elements@0.1/dist/aiconnect-elements.js"
+  data-site-key="tpk_..." defer></script>
 
 <aiconnect-chat variant="popup" mcp="/api/mcp"
   system="You recommend books from this site's catalog. Always search the catalog before recommending."
@@ -220,7 +231,7 @@ Without React, load the modules as Web Components with one script tag, then writ
 <aiconnect-search mcp="/api/mcp" system="You answer questions about this site's catalog."></aiconnect-search>
 ```
 
-`<aiconnect-chat>` takes `variant` (`inline`, `panel`, `popup` or `page`), and both elements take `system`, `mcp`, `heading`, `intro`, `placeholder`, `suggestions` and `tool-labels` (JSON), `locale`, and `attachments` (alone for every kind, or the policy in JSON). A page that takes attachments serves `aiconnect-pdf.js` and `aiconnect-pcm-worklet.js` beside the elements script. The script is `dist/aiconnect-elements.js` of the npm package `@tensorpass/aiconnect-elements`, served by jsDelivr as above, or hosted with the site's files next to its source map. See `/docs/modules/web-components`.
+`<aiconnect-chat>` takes `variant` (`inline`, `panel`, `popup` or `page`), and both elements take `system`, `mcp`, `heading`, `intro`, `placeholder`, `suggestions` and `tool-labels` (JSON), `locale`, and `attachments` (alone for every kind, or the policy in JSON). A page that takes attachments serves `aiconnect-pdf.js` and `aiconnect-pcm-worklet.js` beside the elements script. A file the visitor attaches, such as a list someone else wrote, can ask the model for a tool call, as a tool's result can, so a page that takes attachments and has a tool that writes data or spends money needs an approval rule for that tool (step 9). The script is `dist/aiconnect-elements.js` of the npm package `@tensorpass/aiconnect-elements`, served by jsDelivr as above, or hosted with the site's files next to its source map. See `/docs/modules/web-components`.
 
 For an interface of its own, use the client directly: `client.subscribe(listener)` for the state, `client.connect()` to ask the wallet, and `runConversation` from `@tensorpass/aiconnect` to run the tool loop. See `/docs/quickstart/javascript`.
 
@@ -235,8 +246,9 @@ For an interface of its own, use the client directly: `client.subscribe(listener
 
 ## Check it works
 
-1. Start the site on `localhost` and open it in Chrome with AI Wallet and a connected account. To check the web sign ins, open it in a browser profile without the wallet: the connect window shows the install button, Sign in with TensorPass when the site key is set, and Sign in with OpenRouter.
-2. Open the module, click Connect AI Wallet, and approve the site in the wallet's window.
-3. Ask a question: the answer streams from the account the wallet chose for the site, the module names that account, and each tool call shows a row that turns to a check once its result is back.
-4. With an AI SDK, check the browser's network panel: no request goes to the SDK's provider, and the wallet's side panel shows the site answering.
-5. With a Content-Security-Policy, sign in with OpenRouter and ask a question: the browser's console reports no `connect-src` violation. On an Android phone, Use TensorPass comes back connected from the app.
+1. Start the site on `localhost` and open it in Chrome with AI Wallet and a connected account. The browser's console shows no AI Connect warning about the site key. To check the web sign ins and the free answers, open it in a browser profile without the wallet: a first question gets a free answer with the count left under it, and the connect window shows the install button, Sign in with TensorPass and Sign in with OpenRouter.
+2. Open `https://<domain>/.well-known/tensorpass-site.txt` once the site is deployed, or look up the TXT record `_tensorpass.<domain>`: it holds the line `tensorpass-key=<key>`.
+3. Open the module, click Connect AI Wallet, and approve the site in the wallet's window.
+4. Ask a question: the answer streams from the account the wallet chose for the site, the module names that account, and each tool call shows a row that turns to a check once its result is back.
+5. With an AI SDK, check the browser's network panel: no request goes to the SDK's provider, and the wallet's side panel shows the site answering.
+6. With a Content-Security-Policy, sign in with OpenRouter and ask a question: the browser's console reports no `connect-src` violation. On an Android phone, Use TensorPass comes back connected from the app.

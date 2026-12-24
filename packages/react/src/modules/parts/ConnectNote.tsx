@@ -3,7 +3,7 @@
 // every website), approve the site, or try again after a refusal.
 // Its buttons run the step themselves, as the connect window's do: the store link opens the wallet's listing
 // under the marks of the plans it answers with, a phone's links hand the page over, Use TensorPass opens the
-// TensorPass app on Android, and connect asks the wallet, whose window opens at once.
+// TensorPass app on Android, and connect, under the same marks, asks the wallet, whose window opens at once.
 
 import type { AiConnect, ConnectionState, LocalAccess } from '@tensorpass/aiconnect';
 import { useAiConnect } from '../../AiConnectProvider.tsx';
@@ -94,7 +94,12 @@ function HandOverAction({ label }: { label: string }) {
 function ConnectAction({ label }: { label: string }) {
   const { client } = useAiConnect();
   const tracking = useActionAttribute('connect');
-  return <button type="button" className="aic-button" onClick={() => client.connect()} {...tracking}>{label}</button>;
+  return (
+    <button type="button" className="aic-button" onClick={() => client.connect()} {...tracking}>
+      <ProviderMarks />
+      {label}
+    </button>
+  );
 }
 
 export function ConnectNote({ pending, compact = false }: { pending: boolean; compact?: boolean }) {

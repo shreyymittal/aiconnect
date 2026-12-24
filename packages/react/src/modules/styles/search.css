@@ -101,6 +101,11 @@
   color: var(--aic-ink);
 }
 
+/* Why a dictation failed, under the bar: the module's grid spaces it. */
+.aic-search .aic-composer-note {
+  margin: 0 4px;
+}
+
 .aic-search .aic-suggestions {
   display: flex;
   flex-wrap: wrap;

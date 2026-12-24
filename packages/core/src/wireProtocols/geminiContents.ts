@@ -2,9 +2,10 @@
 // models speak it. The path says whether to stream (`:streamGenerateContent`). Streamed answers go
 // as plain data events of the same response shape; the last one carries the tool calls, the
 // finish reason and the token counts. Gemini may leave tool call ids out: calls then get one in
-// order, and each result answers the first open call of its name. A function response carries its images in its
-// `parts`, and one with an `error` reads as a failed tool's result. A failure once the stream began is one more data
-// event holding the error in Google's shape.
+// order, and each result answers the first open call of its name. Several function responses of one content that
+// carry the same call id are one result. A function response carries its images in its `parts`, and one with an
+// `error` reads as a failed tool's result. A failure once the stream began is one more data event holding the error
+// in Google's shape.
 // HONOURED lists the top level fields the reader takes into the request, and IGNORED the fields it leaves out: those
 // that change neither the shape nor the content of the answer, and `safetySettings`, which tunes Google's filters with
 // a setting the wallet's chat format has no place for. The settings inside `generationConfig` have their own two
@@ -14,15 +15,16 @@
 
 import { instructionsText, textOf } from '../chatContent.ts';
 import type {
-  ChatMessage, ChatResponse, ContentPart, FinishReason, JsonSchema, ToolCall, ToolDefinition, ToolResultPart, Usage,
+  ChatMessage, ChatResponse, ContentPart, FinishReason, JsonSchema, ToolCall, ToolDefinition, ToolMessage,
+  ToolResultPart, Usage,
 } from '../types.ts';
 import { toolError } from '../toolError.ts';
 import { WalletRequestError } from '../walletProvider.ts';
 import type { EventWriter } from './eventStream.ts';
 import type { WalletAnswer } from './walletAnswer.ts';
 import {
-  allowedToolUse, EMPTY_PARAMETERS, filePart, LOGPROBS, objectList, refuseUnlistedFields, toolResultContent,
-  unsupported, userContent,
+  allowedToolUse, EMPTY_PARAMETERS, filePart, invalidField, LOGPROBS, objectList, optionalText, refuseUnlistedFields,
+  toolResultContent, unsupported, userContent,
 } from './wireProtocol.ts';
 import type { AnswerContext, RequestFields, ToolMode, ToolUse, WireProtocol, WireRequest } from './wireProtocol.ts';
 
@@ -180,16 +182,29 @@ function mediaPart(mimeType: string | undefined, url: string, name?: string): Co
   throw unsupported(`${mimeType ?? 'untyped'} files`);
 }
 
+// The data or the address of a file part, which Google lists as required. A number, a list or an object there is
+// refused with the 400 that names the field: `startsWith` or `replace` on it threw a TypeError, a 500 the SDKs try
+// again. The type and the name, which a part may leave out, go through optionalText.
+function partText(value: unknown, field: string): string {
+  if (typeof value !== 'string') {
+    throw invalidField(field, 'a text');
+  }
+  return value;
+}
+
 function partOf(part: WirePart): ContentPart {
   if (typeof part.text === 'string') {
     return { type: 'text', text: part.text };
   }
   if (part.inlineData) {
-    const { mimeType, data, displayName } = part.inlineData;
+    const mimeType = optionalText(part.inlineData.mimeType, 'inlineData.mimeType');
+    const data = partText(part.inlineData.data, 'inlineData.data');
+    const displayName = optionalText(part.inlineData.displayName, 'inlineData.displayName');
     return mediaPart(mimeType, `data:${mimeType};base64,${data}`, displayName);
   }
   if (part.fileData) {
-    return mediaPart(part.fileData.mimeType, part.fileData.fileUri);
+    const mimeType = optionalText(part.fileData.mimeType, 'fileData.mimeType');
+    return mediaPart(mimeType, partText(part.fileData.fileUri, 'fileData.fileUri'));
   }
   throw unsupported(`the ${Object.keys(part).join(', ')} part`);
 }
@@ -205,31 +220,56 @@ function readModel(reading: Reading, parts: WirePart[]): void {
   reading.messages.push({ role: 'assistant', content, ...(toolCalls.length ? { toolCalls } : {}) });
 }
 
-function answeredCall(reading: Reading, response: NonNullable<WirePart['functionResponse']>): ToolCall {
-  const index = reading.open.findIndex((call) => (response.id ? call.id === response.id : call.name === response.name));
-  if (index < 0) {
-    throw new WalletRequestError(`A function response answers ${response.name}, which no open call made`, 400);
-  }
-  return reading.open.splice(index, 1)[0];
-}
+type FunctionResponse = NonNullable<WirePart['functionResponse']>;
 
 // A function response as a tool result: its response as JSON, then the images of its `parts`, which hold media
 // only (`FunctionResponsePart` in @google/genai). A file there is refused. A response with an `error`, which Gemini
 // reads as the call's failure and the Vercel AI SDK's google() models send for a tool that threw, leads with the
 // tool error's prefix, as the Anthropic protocol reads `is_error`.
-function functionResult(response: NonNullable<WirePart['functionResponse']>): string | ToolResultPart[] {
+function functionResult(response: FunctionResponse): string | ToolResultPart[] {
   const json = JSON.stringify(response.response ?? {});
   const text = response.response?.error ? toolError(json) : json;
   const media = objectList(response.parts, 'parts').map((part) => partOf(part as WirePart));
   return media.length ? toolResultContent([{ type: 'text', text }, ...media]) : text;
 }
 
+// Several pieces of one result, read as one, each piece on a line of its own as a result's text blocks are
+// (toolResults.ts), or as parts once a piece holds an image.
+function joinedResult(first: ToolMessage['content'], next: ToolMessage['content']): ToolMessage['content'] {
+  if (typeof first === 'string' && typeof next === 'string') {
+    return `${first}\n${next}`;
+  }
+  const parts = (content: ToolMessage['content']): ToolResultPart[] => (
+    typeof content === 'string' ? [{ type: 'text', text: content }] : content);
+  return [...parts(first), ...parts(next)];
+}
+
+// Takes a response into the conversation: the result of the first open call it answers, or else one more piece of a
+// result this same content gave for the same call id. The AI SDK's google() models send each text part of a tool's
+// result as a function response of its own for a Gemini 2 model, all with the call's id. A piece without an id joins
+// nothing: with two parallel calls of one name, joining by name gave the first call one piece and the second call
+// the rest. A response that answers no open call and no result of its content is refused.
+function takeResponse(reading: Reading, results: ToolMessage[], response: FunctionResponse): void {
+  const content = functionResult(response);
+  const index = reading.open.findIndex((call) => (response.id ? call.id === response.id : call.name === response.name));
+  if (index >= 0) {
+    const [call] = reading.open.splice(index, 1);
+    const result: ToolMessage = { role: 'tool', toolCallId: call.id, name: call.name, content };
+    results.push(result);
+    reading.messages.push(result);
+    return;
+  }
+  const earlier = response.id ? results.findLast((result) => result.toolCallId === response.id) : undefined;
+  if (!earlier) {
+    throw new WalletRequestError(`A function response answers ${response.name}, which no open call made`, 400);
+  }
+  earlier.content = joinedResult(earlier.content, content);
+}
+
 function readUser(reading: Reading, parts: WirePart[]): void {
+  const results: ToolMessage[] = [];
   for (const part of parts.filter((candidate) => candidate.functionResponse)) {
-    const response = part.functionResponse!;
-    const content = functionResult(response);
-    const call = answeredCall(reading, response);
-    reading.messages.push({ role: 'tool', toolCallId: call.id, name: call.name, content });
+    takeResponse(reading, results, part.functionResponse!);
   }
   const rest = parts.filter((part) => !part.functionResponse).map(partOf);
   if (rest.length) {
@@ -239,15 +279,20 @@ function readUser(reading: Reading, parts: WirePart[]): void {
 
 // Consecutive model contents are one answer: a chat of Google's Gen AI SDK keeps a streamed answer in its history as
 // one content per chunk, so their parts are read as one assistant message rather than one message per piece of text.
-// The contents are copied, so the app's body stays as it sent it.
+// Each content's parts are validated once and appended, so a long stream stays linear in the number of chunks. The
+// contents are copied, so the app's body stays as it sent it.
 function turns(contents: WireContent[]): WireContent[] {
-  const merged: WireContent[] = [];
+  const merged: (WireContent & { parts: WirePart[] })[] = [];
   for (const content of contents) {
+    const parts = objectList(content.parts, 'parts');
     const last = merged.at(-1);
     if (last?.role === 'model' && content.role === 'model') {
-      last.parts = [...objectList(last.parts, 'parts'), ...objectList(content.parts, 'parts')];
+      // One push per part: push(...parts) passes every part as an argument, and 200,000 parts overflow the stack.
+      for (const part of parts) {
+        last.parts.push(part);
+      }
     } else {
-      merged.push({ ...content });
+      merged.push({ ...content, parts: [...parts] });
     }
   }
   return merged;
@@ -282,9 +327,9 @@ function readTools(tools: GenerateBody['tools']): ToolDefinition[] | undefined {
       throw unsupported(`the ${Object.keys(tool).join(', ')} tool`);
     }
     const declarations = objectList(tool.functionDeclarations, 'functionDeclarations');
-    return declarations.map(({ name, description = '', parameters, parametersJsonSchema }) => ({
+    return declarations.map(({ name, description, parameters, parametersJsonSchema }) => ({
       name,
-      description,
+      description: description ?? '',
       inputSchema: parametersJsonSchema ?? (parameters ? jsonSchemaOf(parameters) : EMPTY_PARAMETERS),
     }));
   });
@@ -306,7 +351,7 @@ function callingMode(mode: string | undefined): ToolMode | undefined {
 function readToolUse(body: GenerateBody): ToolUse {
   const tools = readTools(body.tools);
   const calling = body.toolConfig?.functionCallingConfig;
-  const mode = callingMode(calling?.mode);
+  const mode = callingMode(optionalText(calling?.mode, 'toolConfig.functionCallingConfig.mode'));
   const names = calling?.allowedFunctionNames ?? [];
   return names.length ? allowedToolUse(tools, mode, names) : { tools, toolChoice: mode };
 }
@@ -332,7 +377,7 @@ function refuseUntakenConfig(raw: Record<string, unknown>): void {
   if (media) {
     throw unsupported(`answers in ${media.toLowerCase()}; ask for TEXT only`);
   }
-  const mimeType = generation.responseMimeType;
+  const mimeType = optionalText(generation.responseMimeType, 'generationConfig.responseMimeType');
   if (mimeType && !ANSWER_TYPES.has(mimeType)) {
     throw unsupported(`answers of type ${mimeType}; ask for application/json with a schema instead`);
   }

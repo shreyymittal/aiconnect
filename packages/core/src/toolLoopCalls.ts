@@ -4,6 +4,7 @@
 // model reads it, with its images drawn again when the model reads them and their stand in otherwise.
 
 import { noteApproval } from './approval/approvalMemory.ts';
+import { eitherSignal } from './eitherSignal.ts';
 import { isArgumentObject } from './toolArguments.ts';
 import { INTERRUPTED, toolError } from './toolError.ts';
 import type { ConversationRun } from './toolLoop.ts';
@@ -51,8 +52,10 @@ export function resumeWaiting(tools: ToolSource, calls: ToolCall[], run: Convers
       continue;
     }
     const decline = new AbortController();
-    const signal = run.signal ? AbortSignal.any([run.signal, decline.signal]) : decline.signal;
-    const waited = tools.resume?.(call.name, call.id, { signal, images }) ?? null;
+    const signal = eitherSignal(run.signal, decline.signal);
+    const { conversationId } = run.options;
+    const waited = tools.resume?.(call.name, call.id, { signal, images, ...(conversationId && { conversationId }) })
+      ?? null;
     waited?.catch(() => {});
     waits.set(call.id, waited && { waited, decline });
   }
@@ -91,7 +94,9 @@ export async function runToolCall(tools: ToolSource, call: ToolCall, run: Conver
   signal?.throwIfAborted();
   let content: string | ToolResultPart[];
   try {
-    const callOptions = { signal, images, callId: call.id, ...(approvalToken ? { approvalToken } : {}) };
+    const { conversationId } = hooks;
+    const callOptions = { signal, images, callId: call.id, ...(approvalToken ? { approvalToken } : {}),
+      ...(conversationId && { conversationId }) };
     const result = await untilStopped(resumed ?? tools.callTool(call.name, call.arguments, callOptions), signal);
     content = await untilStopped(keptResult(result, images), signal);
   } catch (error) {

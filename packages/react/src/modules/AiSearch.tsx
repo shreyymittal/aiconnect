@@ -95,7 +95,8 @@ type SearchBarProps = Pick<AiSearchProps, 'placeholder' | 'analytics'> & {
 };
 
 // The field with its buttons: clear once there is something to clear, which hands the field back
-// for the next question, then send, or Stop while the answer streams.
+// for the next question, then send, or Stop while the answer streams. A dictation that fails says why under
+// the bar, so the bar keeps its place on the site's page.
 function SearchBar({ bar, input, chat, started, placeholder, analytics, voice }: SearchBarProps) {
   const { moduleMessages } = useAiConnect();
   const inputId = useId();
@@ -116,26 +117,29 @@ function SearchBar({ bar, input, chat, started, placeholder, analytics, voice }:
     );
   }
   return (
-    <form className="aic-search-bar" role="search" onSubmit={bar.onSubmit}>
-      <label htmlFor={inputId} className="aic-visually-hidden">{moduleMessages.searchLabel}</label>
-      <SearchIcon />
-      <input ref={input} id={inputId} className="aic-search-input" type="search" enterKeyHint="search"
-        autoComplete="off" dir={fieldDirection(bar.text)} value={bar.text}
-        placeholder={placeholder ?? moduleMessages.searchPlaceholder}
-        onKeyDown={bar.onKeyDown} onChange={(event) => bar.setText(event.target.value)} />
-      {(bar.text || started) && !chat.busy ? (
-        <button type="button" className="aic-search-clear" onClick={clear} aria-label={moduleMessages.clear}>
-          <CloseIcon />
-        </button>
-      ) : null}
-      {voiceOn && !chat.busy ? <MicButton onClick={() => void dictation.start()} /> : null}
-      {chat.busy ? <StopButton onStop={chat.stop} /> : (
-        <button type="submit" className="aic-send" disabled={!bar.text.trim()} aria-label={moduleMessages.send}
-          {...sendTracking}>
-          <ArrowIcon />
-        </button>
-      )}
-    </form>
+    <>
+      <form className="aic-search-bar" role="search" onSubmit={bar.onSubmit}>
+        <label htmlFor={inputId} className="aic-visually-hidden">{moduleMessages.searchLabel}</label>
+        <SearchIcon />
+        <input ref={input} id={inputId} className="aic-search-input" type="search" enterKeyHint="search"
+          autoComplete="off" dir={fieldDirection(bar.text)} value={bar.text}
+          placeholder={placeholder ?? moduleMessages.searchPlaceholder}
+          onKeyDown={bar.onKeyDown} onChange={(event) => bar.setText(event.target.value)} />
+        {(bar.text || started) && !chat.busy ? (
+          <button type="button" className="aic-search-clear" onClick={clear} aria-label={moduleMessages.clear}>
+            <CloseIcon />
+          </button>
+        ) : null}
+        {voiceOn && !chat.busy ? <MicButton onClick={() => void dictation.start()} /> : null}
+        {chat.busy ? <StopButton onStop={chat.stop} /> : (
+          <button type="submit" className="aic-send" disabled={!bar.text.trim()} aria-label={moduleMessages.send}
+            {...sendTracking}>
+            <ArrowIcon />
+          </button>
+        )}
+      </form>
+      {dictation.error ? <p className="aic-composer-note" role="alert">{dictation.error}</p> : null}
+    </>
   );
 }
 

@@ -96,6 +96,19 @@ export function invalidField(field: string, expected: string): WalletRequestErro
   return new WalletRequestError(`The field ${field} of the request is not ${expected}`, 400);
 }
 
+// A text the request may leave out, none when the field is missing or null. Any other value is refused with the 400
+// that names the field: a refusal that quoted it threw a TypeError on a value that cannot become a text, a 500 the
+// SDKs try again.
+export function optionalText(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== 'string') {
+    throw invalidField(field, 'a text');
+  }
+  return value;
+}
+
 function isObject(value: unknown): boolean {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

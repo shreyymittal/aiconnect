@@ -4,10 +4,13 @@
 // regains focus, the subscription is read once; once it is active, the visitor's question goes out on its own.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ConnectionState, PlanAccess, PlanOffer as Offer, WalletFailureCode } from '@tensorpass/aiconnect';
+import type {
+  ConnectionState, PlanAccess, PlanOffer as Offer, PlanSubscription, WalletFailureCode,
+} from '@tensorpass/aiconnect';
 import { useAiConnect } from '../../AiConnectProvider.tsx';
 import { useFocusHandoff } from '../useFocusHandoff.ts';
 import { modelLabel } from './accountModel.ts';
+import { openBillingPage } from './billingPage.ts';
 import { priceText } from './planPrice.ts';
 
 // The refusals of a TensorPass account without a plan: none at all, and its week's free answers used.
@@ -20,11 +23,38 @@ export function offersPlan(refusal: WalletFailureCode | null, state: ConnectionS
 
 type Plans = { kind: 'loading' } | { kind: 'ready'; plans: Offer[] } | { kind: 'failed' };
 
-// The plans, read when the card shows, and the question sent again, once, when the plan is active.
+// The reads of one offer: `generation` counts its subscription reads, and `mount` counts the times the offer left the
+// page or changed its access.
+interface ReadCount {
+  generation: number;
+  mount: number;
+}
+
+// What a subscription answer does to the offer. An active plan sends the question once while the offer is on the
+// page, whichever read reports it, since the visitor just paid. A plan still inactive shows only when it answers the
+// newest read. No answer counts once the offer left the page, so New chat after a focus check does not resend the
+// cleared question through the retry the offer closed over (#446).
+export function takeSubscription(
+  subscription: PlanSubscription,
+  read: ReadCount,
+  current: ReadCount,
+): { kind: 'ready'; plans: Offer[] } | { kind: 'active' } | null {
+  if (read.mount !== current.mount) {
+    return null;
+  }
+  if (subscription.status === 'active') {
+    return { kind: 'active' };
+  }
+  return read.generation === current.generation ? { kind: 'ready', plans: subscription.plans } : null;
+}
+
+// The plans, read when the card shows, and the question sent again, once, when the plan is active. A failed read
+// shows only when it is the newest read of the offer still on the page.
 function usePlans(access: PlanAccess | null, onActive: () => void) {
   const [plans, setPlans] = useState<Plans>(access ? { kind: 'loading' } : { kind: 'failed' });
   const activated = useRef(false);
   const latestOnActive = useRef(onActive);
+  const counts = useRef<ReadCount>({ generation: 0, mount: 0 });
   useEffect(() => {
     latestOnActive.current = onActive;
   });
@@ -32,40 +62,32 @@ function usePlans(access: PlanAccess | null, onActive: () => void) {
     if (!access) {
       return;
     }
+    const mine: ReadCount = { generation: ++counts.current.generation, mount: counts.current.mount };
     access.subscription().then((subscription) => {
-      if (subscription.status !== 'active') {
-        setPlans({ kind: 'ready', plans: subscription.plans });
-      } else if (!activated.current) {
+      const next = takeSubscription(subscription, mine, counts.current);
+      if (next?.kind === 'ready') {
+        setPlans({ kind: 'ready', plans: next.plans });
+      } else if (next?.kind === 'active' && !activated.current) {
         activated.current = true;
         latestOnActive.current();
       }
-    }, () => setPlans({ kind: 'failed' }));
+    }, () => {
+      if (mine.generation === counts.current.generation && mine.mount === counts.current.mount) {
+        setPlans({ kind: 'failed' });
+      }
+    });
   }, [access]);
   useEffect(() => {
+    // The counts object stays the same for the offer's life, so the cleanup advances the one the reads compare with.
+    const shared = counts.current;
     read();
     window.addEventListener('focus', read);
-    return () => window.removeEventListener('focus', read);
+    return () => {
+      shared.mount += 1;
+      window.removeEventListener('focus', read);
+    };
   }, [read]);
   return { plans, read };
-}
-
-// Opens the tab during the click, as browsers allow, then sends it to the billing page once TensorPass
-// gives its address. The tab gets no handle on the site's page.
-function openBillingPage(access: PlanAccess, plan: string): Promise<void> {
-  const tab = window.open('', '_blank');
-  if (tab) {
-    tab.opener = null;
-  }
-  return access.billingPage(plan).then((url) => {
-    if (tab) {
-      tab.location.href = url;
-    } else {
-      location.assign(url);
-    }
-  }, (error: unknown) => {
-    tab?.close();
-    throw error;
-  });
 }
 
 function PlanRow({ offer, onChoose }: { offer: Offer; onChoose: () => void }) {

@@ -14,6 +14,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { AiConnect } from '@tensorpass/aiconnect';
 import { builtInModuleMessages } from './moduleMessages.ts';
 import type { PartsProviderProps } from './parts.ts';
+import type { Locale } from './pickerMessages.ts';
 import type { ChatTurn } from './useAiChat.ts';
 
 const loaded: string[] = [];
@@ -84,6 +85,19 @@ test('AiConnectProvider gives the parts the same words, so the modules draw them
   );
   assert.ok(page.includes(`aria-label="${builtInModuleMessages.he.send}"`), page);
   assert.ok(page.includes(builtInModuleMessages.he.thinking), page);
+});
+
+test('both providers draw a code they do not ship in English, where they threw on its reading direction', (t) => {
+  const error = t.mock.method(console, 'error', () => undefined);
+  const client = { state: { status: 'checking' }, subscribe: () => NO_ACTION } as unknown as AiConnect;
+  for (const code of ['ar-EG', 'he-IL', 'zh-TW', 'xx']) {
+    const locale = code as Locale;
+    assert.match(hostPage({ locale }), /^<div class="aic-module aic-parts" dir="ltr">.*aria-label="Send"/, code);
+    const provider = createElement(AiConnectProvider, { client, locale, children: conversation(false) });
+    const page = renderToStaticMarkup(provider);
+    assert.ok(page.includes('aria-label="Send"'), page);
+  }
+  assert.equal(error.mock.callCount(), 8);
 });
 
 test('a list takes the direction of the text above it, so its numbers stay in one column', () => {

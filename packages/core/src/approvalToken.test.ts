@@ -92,6 +92,10 @@ test('a token that is not a whole signed payload is refused before its bindings 
   for (const token of ['', 'v1', 'v1.data', 'v1.data.sig.more', 'v2.data.sig', 'v1.data.sig=']) {
     await refuses('malformed', verifyApprovalToken(token, target(), verifier()));
   }
+  // The endpoint reads the token from the call's `_meta`, where a call sent without the factor carries none.
+  for (const token of [undefined, null, 42, {}, ['v1', 'data', 'sig']]) {
+    await refuses('malformed', verifyApprovalToken(token as unknown as string, target(), verifier()));
+  }
   // Well formed base64url with a signature that is not 32 bytes is a bad signature, not a broken token.
   await refuses('signature', verifyApprovalToken('v1.data.sig', target(), verifier()));
   const valid = { v: 1, tool: 'place_order', args: hashArguments(target().arguments), visitor: 'visitor-42',

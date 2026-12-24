@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { answerBlocks } from './answerMarkdown.ts';
+import { firstStrongDirection } from './textDirection.ts';
 
 // The direction of the first list of the answer, as the module draws it at each length of the streaming text.
 function listDirections(answer: string): ('rtl' | 'ltr' | undefined)[] {
@@ -41,4 +42,24 @@ test('a list takes the direction of the list above it, and a quotation reads its
   assert.equal(second.kind === 'list' && second.dir, 'rtl');
   const [, quote] = answerBlocks('Notes:\n\n> - פריט\n> - עוד');
   assert.equal(quote.kind === 'quote' && quote.blocks[0].kind === 'list' && quote.blocks[0].dir, 'rtl');
+});
+
+test('a right to left script above U+FFFF reads right to left, and a left to right one there stays so', () => {
+  // Adlam (Fula), Mende Kikakui, Hanifi Rohingya and Yezidi, each a pair of UTF-16 code units per letter.
+  const rightToLeft = ['\u{1E900}\u{1E922}\u{1E924}', '\u{1E800}\u{1E801}', '\u{10D00}\u{10D01}', '\u{10E80}\u{10E81}'];
+  for (const text of rightToLeft) {
+    assert.equal(firstStrongDirection(`12 ${text}`), 'rtl', text);
+  }
+  // Gothic, a mathematical bold letter and a CJK ideograph of plane 2.
+  for (const text of ['\u{10330}', '\u{1D400}', '\u{20000}']) {
+    assert.equal(firstStrongDirection(text), 'ltr', text);
+  }
+});
+
+test('a list and a table under Adlam text are right to left, as the paragraph above them is', () => {
+  const directions = listDirections('\u{1E900}\u{1E922}\u{1E924}:\n\n1. Piranesi\n2. Gilead');
+  assert.ok(directions.length > 10);
+  assert.deepEqual(new Set(directions), new Set(['rtl']));
+  const [table] = answerBlocks('| \u{1E900}\u{1E922} | 12 |\n| --- | --- |\n| Piranesi | 9 |');
+  assert.equal(table.kind === 'table' && table.dir, 'rtl');
 });

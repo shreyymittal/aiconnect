@@ -78,6 +78,7 @@
   font-variant-numeric: tabular-nums;
 }
 
+.aic-dictation[data-status='opening'] .aic-wave i,
 .aic-dictation[data-status='transcribing'] .aic-wave i {
   background: var(--aic-cyan-soft);
 }
@@ -89,15 +90,17 @@
 
 /* Forced colours, such as Windows High Contrast, give every background the canvas colour and take every box
    shadow away, so the bars would take the colour of the box they sit in and the listening box would look as at
-   rest. There the bars keep a colour of their own, the system's text colour, and GrayText while the words are
-   transcribed; forced-color-adjust is inherited, so it stays on the bars. The listening box's edge turns to the
-   system's colour for a selected item, as it turns cyan outside forced colours. */
+   rest. There the bars keep a colour of their own, the system's text colour, and GrayText while the microphone
+   opens and while the words are transcribed; forced-color-adjust is inherited, so it stays on the bars. The
+   listening box's edge turns to the system's colour for a selected item, as it turns cyan outside forced
+   colours. */
 @media (forced-colors: active) {
   .aic-wave i {
     forced-color-adjust: none;
     background: CanvasText;
   }
 
+  .aic-dictation[data-status='opening'] .aic-wave i,
   .aic-dictation[data-status='transcribing'] .aic-wave i {
     background: GrayText;
   }

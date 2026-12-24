@@ -1,5 +1,5 @@
 // AiConnect.fetch at its edge: a request the SDK stops before the visitor approves the site, and a body or a field
-// of the wrong shape, each answered in the protocol's own error before any connection.
+// of the wrong shape or of a type other than text, each answered in the protocol's own error before any connection.
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -156,6 +156,43 @@ test('a field of the wrong shape answers 400 naming the field, in each protocol,
   }
   assert.equal(connected, 0);
 });
+
+// Each reader quotes these fields in the refusal of a value it does not take, and a value that cannot become a text
+// threw a TypeError while the refusal was built, a 500 the SDKs try again (#900).
+test('a type, a role or a mode that is not a text answers 400 naming the field, in each protocol, without connecting',
+  async () => {
+    let connected = 0;
+    const walletFetch = createWalletFetch(async () => {
+      connected += 1;
+      throw new Error('should not connect');
+    });
+    const [chat, , messages, gemini] = PROTOCOL_ENDPOINTS;
+    const hi = [{ role: 'user', parts: [{ text: 'Hi' }] }];
+    const search = [{ functionDeclarations: [{ name: 'search' }] }];
+    const cases: [typeof PROTOCOL_ENDPOINTS[number], string, (value: unknown) => Record<string, unknown>][] = [
+      [chat, 'tools.type', (type) => ({ messages: [{ role: 'user', content: 'Hi' }], tools: [{ type }] })],
+      [chat, 'messages.role', (role) => ({ messages: [{ role, content: 'Hi' }] })],
+      [messages, 'content.type', (type) => ({ messages: [{ role: 'user', content: [{ type, text: 'Hi' }] }] })],
+      [messages, 'system.type', (type) => ({ system: [{ type }], messages: [{ role: 'user', content: 'Hi' }] })],
+      [gemini, 'generationConfig.responseMimeType', (responseMimeType) => ({
+        contents: hi, generationConfig: { responseMimeType },
+      })],
+      [gemini, 'toolConfig.functionCallingConfig.mode', (mode) => ({
+        contents: hi, tools: search, toolConfig: { functionCallingConfig: { mode } },
+      })],
+    ];
+    for (const [endpoint, field, body] of cases) {
+      for (const value of [{ toString: null }, 7, ['text']]) {
+        const response = await walletFetch(endpoint.url, {
+          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body(value)),
+        });
+        assert.equal(response.status, 400, `${field} holding ${JSON.stringify(value)}`);
+        const payload = await response.json() as { error: { message: string } };
+        assert.equal(payload.error.message, `The field ${field} of the request is not a text`);
+      }
+    }
+    assert.equal(connected, 0);
+  });
 
 test('the OpenAI SDK fails on attempt 1 with BadRequestError instead of retrying a malformed request', async () => {
   let attempts = 0;

@@ -20,7 +20,8 @@ import {
 } from './recording.ts';
 import type { Recording } from './recording.ts';
 
-export type DictationStatus = 'idle' | 'listening' | 'transcribing';
+// `opening` lasts until the browser gives the microphone, as while its permission prompt waits for the visitor.
+export type DictationStatus = 'idle' | 'opening' | 'listening' | 'transcribing';
 
 // The levels the waveform draws, the newest last.
 export const WAVE_BARS = 40;
@@ -75,6 +76,8 @@ interface OpenOptions {
   dictation: Dictation | null;
   language: string;
   onFrame: (pcm: Int16Array, level: number) => void;
+  // The microphone is open, so what the visitor says is heard from here on.
+  onOpen: () => void;
   write: (text: string) => void;
   fail: (reason: unknown, expected: Recording) => void;
   // Stops the recording as the visitor's Done does, once it ends on its own.
@@ -111,6 +114,7 @@ function onAccountEvent(recording: Recording, options: OpenOptions) {
 function openRecording(recording: Recording, options: OpenOptions): Promise<boolean> {
   const { dictation, language } = options;
   return beginRecording(recording, () => startCapture({ onFrame: options.onFrame }), () => {
+    options.onOpen();
     if (dictation) {
       const onEvent = onAccountEvent(recording, options);
       recording.session = dictation.start({ language }, onEvent, recording.controller.signal);
@@ -181,11 +185,14 @@ export function useDictation(dictation: Dictation | null, onFinal: (text: string
       return;
     }
     setError(null);
-    status('listening');
+    status('opening');
     const current = newRecording();
     recording.current = current;
     const language = dictationLanguage(locale, navigator.languages);
-    const options = { dictation, language, onFrame, write, fail, autoStop: () => autoStop.current() };
+    const options = {
+      dictation, language, onFrame, onOpen: () => status('listening'), write, fail,
+      autoStop: () => autoStop.current(),
+    };
     await openRecording(current, options).catch((reason: unknown) => fail(reason, current));
     if (current.controller.signal.aborted) {
       releaseRecording(current);

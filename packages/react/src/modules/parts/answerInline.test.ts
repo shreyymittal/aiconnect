@@ -28,12 +28,16 @@ test('a bare address becomes a link labelled with its host and path, without the
       kind: 'link',
       runs: [{ kind: 'text', text: 'llb-auction.com/valuation' }],
       href: 'https://www.llb-auction.com/valuation',
+      address: true,
     },
     { kind: 'text', text: '.' },
   ]);
   assert.deepEqual(inlineRuns('(www.example.com/menu/)'), [
     { kind: 'text', text: '(' },
-    { kind: 'link', runs: [{ kind: 'text', text: 'example.com/menu' }], href: 'https://www.example.com/menu/' },
+    {
+      kind: 'link', runs: [{ kind: 'text', text: 'example.com/menu' }], href: 'https://www.example.com/menu/',
+      address: true,
+    },
     { kind: 'text', text: ')' },
   ]);
 });
@@ -96,7 +100,7 @@ test('an address keeps the parentheses it holds in pairs, and an unpaired one cl
     { kind: 'text', text: 'Read ' },
     { kind: 'link', runs: [{ kind: 'text', text: 'Mercury' }], href },
     { kind: 'text', text: ' or (' },
-    { kind: 'link', runs: [{ kind: 'text', text: 'en.wikipedia.org/wiki/Mercury_(planet)' }], href },
+    { kind: 'link', runs: [{ kind: 'text', text: 'en.wikipedia.org/wiki/Mercury_(planet)' }], href, address: true },
     { kind: 'text', text: ').' },
   ]);
   assert.deepEqual(inlineRuns('![Mercury](https://img.example/Mercury_(planet).png) seen'), [
@@ -108,13 +112,15 @@ test('an address keeps the parentheses it holds in pairs, and an unpaired one cl
 test('an address in angle brackets is a link without its brackets, and another scheme stays as written', () => {
   assert.deepEqual(inlineRuns('See <https://example.com/menu>, or write to <mailto:help@example.com>.'), [
     { kind: 'text', text: 'See ' },
-    { kind: 'link', runs: [{ kind: 'text', text: 'example.com/menu' }], href: 'https://example.com/menu' },
+    { kind: 'link', runs: [{ kind: 'text', text: 'example.com/menu' }], href: 'https://example.com/menu', address: true },
     { kind: 'text', text: ', or write to ' },
-    { kind: 'link', runs: [{ kind: 'text', text: 'help@example.com' }], href: 'mailto:help@example.com' },
+    {
+      kind: 'link', runs: [{ kind: 'text', text: 'help@example.com' }], href: 'mailto:help@example.com', address: true,
+    },
     { kind: 'text', text: '.' },
   ]);
   assert.deepEqual(inlineRuns('<https://example.com/a.b,c>'), [
-    { kind: 'link', runs: [{ kind: 'text', text: 'example.com/a.b,c' }], href: 'https://example.com/a.b,c' },
+    { kind: 'link', runs: [{ kind: 'text', text: 'example.com/a.b,c' }], href: 'https://example.com/a.b,c', address: true },
   ]);
   // A mail autolink with no address would draw an empty link, so it stays text.
   const texts = ['<javascript:alert(1)>', 'a <b> c', '\x60<https://example.com>\x60', '<mailto:>', '<https:>'];
@@ -151,13 +157,124 @@ test('a <br> breaks the line inside bold words and a link\'s words, and any othe
   }
 });
 
-test('a long address is cut in its label and kept whole in its link', () => {
+test('a long address label keeps its host, its first segments and its last, and its link the whole address', () => {
   const href = 'https://example.com/sales/2026/modern-and-contemporary-art/lot-118?ref=chat';
   const [run] = inlineRuns(href);
   assert.equal(run.kind === 'link' && run.href, href);
-  assert.deepEqual(run.kind === 'link' && run.runs, [
-    { kind: 'text', text: 'example.com/sales/2026/modern-and-conte…' },
+  assert.deepEqual(run.kind === 'link' && run.runs, [{ kind: 'text', text: 'example.com/sales/2026/…/lot-118' }]);
+});
+
+// The label's text, for an address whose label is drawn as one run.
+const labelText = (href: string): string => {
+  const [run] = inlineRuns(href);
+  assert.ok(run.kind === 'link' && run.runs.length === 1 && run.runs[0].kind === 'text', href);
+  return run.kind === 'link' && run.runs[0].kind === 'text' ? run.runs[0].text : '';
+};
+
+test('an address label keeps the name of its page whole, where it lost the end of the word', () => {
+  const runs = inlineRuns('See https://tensorpass.app/docs/modules/web-components.');
+  assert.deepEqual(runs.map((run) => (run.kind === 'link' ? run.runs : run)), [
+    { kind: 'text', text: 'See ' },
+    [{ kind: 'text', text: 'tensorpass.app/docs/…/web-components' }],
+    { kind: 'text', text: '.' },
   ]);
+});
+
+test('an address label of 40 characters stays whole, and one of 41 is shortened', () => {
+  assert.equal(labelText(`https://example.com/docs/${'b'.repeat(23)}`), `example.com/docs/${'b'.repeat(23)}`);
+  assert.equal(labelText(`https://example.com/docs/${'b'.repeat(24)}`), `example.com/…/${'b'.repeat(24)}`);
+});
+
+test('an address whose host and last segment pass the limit is cut at its end', () => {
+  assert.equal(labelText(`https://example.com/a/${'b'.repeat(40)}`), `example.com/a/${'b'.repeat(25)}…`);
+  assert.equal(labelText(`https://example.com/${'b'.repeat(40)}`), `example.com/${'b'.repeat(27)}…`);
+});
+
+// The runs of an address label: its ASCII text, and each segment in another script drawn apart.
+const ascii = (text: string): InlineRun => ({ kind: 'text', text });
+const apart = (text: string): InlineRun => ({ kind: 'text', text, isolated: true });
+const labelOf = (text: string) => {
+  const [run] = inlineRuns(text);
+  assert.equal(run.kind, 'link', text);
+  return run.kind === 'link' ? run.runs : [];
+};
+
+test('an address in another script is labelled as it is written, each such segment drawn apart', () => {
+  const addresses: [string, InlineRun[]][] = [
+    ['https://shop.example/he/החזרות', [ascii('shop.example/he/'), apart('החזרות')]],
+    ['https://shop.example/ar/الإرجاع', [ascii('shop.example/ar/'), apart('الإرجاع')]],
+    ['https://shop.example/fr/numéros', [ascii('shop.example/fr/'), apart('numéros')]],
+    ['https://shop.example/fr/num%c3%a9ros', [ascii('shop.example/fr/'), apart('numéros')]],
+    ['https://shop.example/fr/nume%CC%81ros', [ascii('shop.example/fr/'), apart('nume\u0301ros')]],
+    ['<https://shop.example/he/החזרות>', [ascii('shop.example/he/'), apart('החזרות')]],
+    ['https://shop.example/عروض/2024/12', [ascii('shop.example/'), apart('عروض'), ascii('/2024/12')]],
+    ['https://shop.example/he/החזרות/מבצעים', [ascii('shop.example/he/'), apart('החזרות'), ascii('/'), apart('מבצעים')]],
+  ];
+  for (const [text, label] of addresses) {
+    const [run] = inlineRuns(text);
+    assert.deepEqual(run, { kind: 'link', runs: label, href: text.replace(/^<|>$/g, ''), address: true }, text);
+  }
+});
+
+test('a Hebrew letter keeps every mark it carries, as the shin of שַּׁבָּת carries three', () => {
+  assert.deepEqual(labelOf('https://shop.example/he/שַּׁבָּת'), [ascii('shop.example/he/'), apart('שַּׁבָּת')]);
+  assert.deepEqual(labelOf(`https://shop.example/a${'%CC%8D'.repeat(12)}`),
+    [ascii('shop.example/'), apart(`a${'\u030d'.repeat(12)}`)]);
+});
+
+test('an address label shows letters, numbers and their marks decoded, and any other escape as written', () => {
+  const addresses: [string, string][] = [
+    ['https://shop.example/a%20b', 'shop.example/a%20b'],
+    ['https://shop.example/a%E2%80%AEb', 'shop.example/a%E2%80%AEb'],
+    ['https://shop.example/a%00b', 'shop.example/a%00b'],
+    ['https://shop.example/a%E0%A4', 'shop.example/a%E0%A4'],
+    ['https://shop.example/a%2Fb', 'shop.example/a%2Fb'],
+    ['https://shop.example/a%2fb', 'shop.example/a%2fb'],
+    ['https://shop.example/a%21b%2Ec', 'shop.example/a%21b%2Ec'],
+    ['https://shop.example/%2541', 'shop.example/%2541'],
+    ['https://shop.example/%E3%85%A4%E3%85%A4', 'shop.example/%E3%85%A4%E3%85%A4'],
+    ['https://shop.example/%E2%A0%80', 'shop.example/%E2%A0%80'],
+    ['https://shop.example/%E2%88%95paypal.com', 'shop.example/%E2%88%95paypal.com'],
+    ['https://shop.example/%CC%B8b', 'shop.example/%CC%B8b'],
+    ['https://shop.example/%F0%9F%98%80', 'shop.example/%F0%9F%98%80'],
+  ];
+  for (const [text, label] of addresses) {
+    assert.deepEqual(labelOf(text), [ascii(label)], text);
+  }
+  // A Persian word keeps the escape of its zero width non joiner, U+200C, which draws nothing.
+  assert.deepEqual(labelOf('https://shop.example/%D9%85%DB%8C%E2%80%8C%D8%AE%D9%88%D8%A7%D9%87%D9%85'),
+    [ascii('shop.example/'), apart('می%E2%80%8Cخواهم')]);
+});
+
+test('an address label holds no invisible isolate character, so the text a visitor copies is the address', () => {
+  const texts = [
+    'https://shop.example/he/החזרות', 'https://shop.example/عروض/2024/12', `https://shop.example/${'𠀀'.repeat(40)}`,
+  ];
+  for (const text of texts) {
+    const label = labelOf(text).map((run) => (run.kind === 'text' ? run.text : '')).join('');
+    assert.doesNotMatch(label, /[\u2066-\u2069\u200e\u200f\u202a-\u202e]/u, text);
+  }
+});
+
+test('an address and an autolink are links labelled with their address, and a link\'s own words are not', () => {
+  const address = (text: string) => inlineRuns(text).flatMap((run) => (run.kind === 'link' ? [run.address] : []));
+  assert.deepEqual(address('https://shop.example/menu <https://shop.example/a> <mailto:help@shop.example>'),
+    [true, true, true]);
+  assert.deepEqual(address('[https://shop.example/menu](https://shop.example/menu)'), [undefined]);
+});
+
+test('an address label keeps its host as the browser encodes it', () => {
+  assert.deepEqual(labelOf('https://www.аpple.example/menu'), [ascii('xn--pple-43d.example/menu')]);
+});
+
+test('a long address in another script keeps its last segment whole and drawn apart after the …', () => {
+  assert.deepEqual(labelOf('https://shop.example/عروض-الشتاء-الكبرى/2026/كتب-هادئة-للمساء'),
+    [ascii('shop.example/…/'), apart('كتب-هادئة-للمساء')]);
+});
+
+test('a long address in another script is cut between whole characters', () => {
+  assert.deepEqual(labelOf(`https://shop.example/${'𠀀'.repeat(40)}`),
+    [ascii('shop.example/'), apart(`${'𠀀'.repeat(26)}…`)]);
 });
 
 const plain = (text: string): InlineRun => ({ kind: 'text', text });
@@ -202,7 +319,9 @@ test('a link inside bold or italic text stays a link', () => {
     { kind: 'text', text: ' or ' },
     {
       kind: 'em',
-      runs: [{ kind: 'link', runs: [{ kind: 'text', text: 'example.com/sell' }], href: 'https://example.com/sell' }],
+      runs: [
+        { kind: 'link', runs: [{ kind: 'text', text: 'example.com/sell' }], href: 'https://example.com/sell', address: true },
+      ],
     },
   ]);
 });
@@ -272,6 +391,25 @@ test('a code span of two backticks or more holds single backticks, and shows non
   // A run that closes nothing leaves the spans of other lengths after it, and a span holds shorter and longer runs.
   assert.equal(shown(inlineRuns('`a ``b`` c')), '`a <code>b</code> c');
   assert.equal(shown(inlineRuns('```a``b`c``` ``')), '<code>a``b`c</code> ``');
+});
+
+test('an asterisk inside a code span neither ends bold or italic words nor opens any', () => {
+  // A model writes a file pattern or a query in code inside bold words, and the code span is read first.
+  assert.deepEqual(inlineRuns('**Match `*.ts` files** first'), [
+    {
+      kind: 'strong',
+      runs: [{ kind: 'text', text: 'Match ' }, { kind: 'code', text: '*.ts' }, { kind: 'text', text: ' files' }],
+    },
+    { kind: 'text', text: ' first' },
+  ]);
+  assert.equal(shown(inlineRuns('*Run `ls *` now*')), '<em>Run <code>ls *</code> now</em>');
+  assert.equal(shown(inlineRuns('**`a*b`** and *`c**d`*')),
+    '<strong><code>a*b</code></strong> and <em><code>c**d</code></em>');
+  // Bold words that close only inside a code span stay text, and the span is drawn.
+  assert.equal(shown(inlineRuns('**a `b** c`')), '**a <code>b** c</code>');
+  // A backslash inside a span escapes nothing, and a run that closes nothing holds no asterisk.
+  assert.equal(shown(inlineRuns('**Open `C:\\*` now**')), '<strong>Open <code>C:\\*</code> now</strong>');
+  assert.equal(shown(inlineRuns('**a `b** c')), '<strong>a `b</strong> c');
 });
 
 test('a mark the stream has not closed yet stays plain text', () => {

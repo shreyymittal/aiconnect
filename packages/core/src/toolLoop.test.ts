@@ -26,6 +26,21 @@ const tools: ToolSource = {
   callTool: async (name, args) => `${name}:${JSON.stringify(args)}`,
 };
 
+test('a maxSteps that is not a whole number of 1 or more is refused before the model is asked', async () => {
+  for (const maxSteps of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const session = scriptedSession([{ role: 'assistant', content: 'hi' }]);
+    await assert.rejects(
+      runConversation({ session, messages: [{ role: 'user', content: 'q' }], maxSteps }),
+      { name: 'RangeError', message: /maxSteps must be a whole number of 1 or more/ },
+      String(maxSteps),
+    );
+    assert.equal(session.requests.length, 0, String(maxSteps));
+  }
+  const session = scriptedSession([{ role: 'assistant', content: 'hi' }]);
+  const added = await runConversation({ session, messages: [{ role: 'user', content: 'q' }], maxSteps: 1 });
+  assert.equal(finalAnswer(added)?.content, 'hi');
+});
+
 const SEARCH: ToolCall = { id: 'a', name: 'search', arguments: { q: 'calm' } };
 
 test('runs requested tools and returns the final answer', async () => {
@@ -108,6 +123,48 @@ test('a run whose first step offers tools still stops when the catalog cannot be
   );
   assert.equal(catalog.listed(), 1);
   assert.equal(session.requests.length, 0);
+});
+
+test('a catalog that cannot be read fails as the site\'s tools, whatever status its error carries', async () => {
+  const unavailable: ToolSource = { ...tools, listTools: async () => {
+    throw Object.assign(new Error('Service Unavailable'), { status: 503 });
+  } };
+  await assert.rejects(
+    runConversation({ session: scriptedSession([]), tools: unavailable, messages: [{ role: 'user', content: 'x' }] }),
+    { name: 'WalletRequestError', status: 502, code: 'site_tools_failed', message: /Service Unavailable/ },
+  );
+});
+
+test('a listTools that throws before returning a promise fails as the site\'s tools and keeps its error', async () => {
+  const failing = Object.assign(new Error('Service Unavailable'), { status: 503 });
+  const unavailable: ToolSource = { ...tools, listTools: () => {
+    throw failing;
+  } };
+  await assert.rejects(
+    runConversation({ session: scriptedSession([]), tools: unavailable, messages: [{ role: 'user', content: 'x' }] }),
+    { name: 'WalletRequestError', status: 502, code: 'site_tools_failed', cause: failing },
+  );
+});
+
+test('a catalog that fails with its own code keeps it', async () => {
+  const locked: ToolSource = { ...tools, listTools: async () => {
+    throw new WalletRequestError('locked', 423, undefined, 'wallet_locked');
+  } };
+  await assert.rejects(
+    runConversation({ session: scriptedSession([]), tools: locked, messages: [{ role: 'user', content: 'x' }] }),
+    { status: 423, code: 'wallet_locked' },
+  );
+});
+
+test('stopping a conversation while its catalog loads ends it as a stop, not as the site\'s tools', async () => {
+  const controller = new AbortController();
+  const stopped: ToolSource = { ...tools, listTools: (options) => new Promise((_, reject) => {
+    options?.signal?.addEventListener('abort', () => reject(options.signal?.reason), { once: true });
+    queueMicrotask(() => controller.abort());
+  }) };
+  await assert.rejects(runConversation({
+    session: scriptedSession([]), tools: stopped, signal: controller.signal, messages: [{ role: 'user', content: 'x' }],
+  }), (error) => (error as Error).name === 'AbortError');
 });
 
 test('a tool the model was not offered gets a tool error and never runs', async () => {

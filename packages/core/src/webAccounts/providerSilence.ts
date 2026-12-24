@@ -4,6 +4,8 @@
 // minutes keeps its answer while its provider streams. The call has no total limit. The owner approved this
 // limit with the request liveness on 14 December 2026.
 
+import { eitherSignal } from '../eitherSignal.ts';
+
 // The silence allowed between two bytes of the provider. The Anthropic SDKs fail a started stream after 5 minutes
 // with no data (https://platform.claude.com/docs/en/cli-sdks-libraries/sdks/typescript), Claude Code's event
 // watchdog uses 300 seconds (https://code.claude.com/docs/en/network-config), and the same design gives AI Wallet's
@@ -21,7 +23,7 @@ export class ProviderSilence {
   private bodies: TransformStreamDefaultController<Bytes>[] = [];
 
   constructor(signal?: AbortSignal) {
-    this.signal = signal ? AbortSignal.any([signal, this.controller.signal]) : this.controller.signal;
+    this.signal = eitherSignal(signal, this.controller.signal);
   }
 
   /** Whether the provider stayed silent for the whole limit. */

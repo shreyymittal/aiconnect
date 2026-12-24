@@ -4,8 +4,9 @@
 // once with `tasks/get`, since a state sent before the acknowledgement reached no stream, and that read is let to end
 // even when the stream ends first.
 
-import { DEFAULT_REQUEST_TIMEOUT_MSEC, SUBSCRIPTION_ID_META_KEY } from '@modelcontextprotocol/client';
+import { DEFAULT_REQUEST_TIMEOUT_MSEC, SdkHttpError, SUBSCRIPTION_ID_META_KEY } from '@modelcontextprotocol/client';
 import type { JSONRPCNotification } from '@modelcontextprotocol/client';
+import { eitherSignal } from '../eitherSignal.ts';
 import type { TaskChannel } from './taskChannel.ts';
 import { readTask, taskEnd } from './taskShapes.ts';
 import type { TaskEnd, TaskState } from './taskShapes.ts';
@@ -16,10 +17,18 @@ const ACKNOWLEDGEMENT_WAIT_MS = DEFAULT_REQUEST_TIMEOUT_MSEC;
 
 const ACKNOWLEDGED = 'notifications/subscriptions/acknowledged';
 
-// How a subscription ended: with the task's end; its stream dropped after the server acknowledged the task; the
-// server refused it, left the task out of its acknowledgement or acknowledged nothing in time; or the server no longer
-// knows the task.
-export type Watched = TaskEnd | 'dropped' | 'refused' | 'unknown';
+// How a subscription ended: with the task's end; its stream dropped after the server acknowledged the task; one of its
+// requests did not reach the server; the server refused it, left the task out of its acknowledgement or acknowledged
+// nothing in time; or the server no longer knows the task.
+export type Watched = TaskEnd | 'dropped' | 'unreached' | 'refused' | 'unknown';
+
+const SERVER_ERROR = 500;
+
+// Whether a request failed before the server could answer it, so the failure says nothing of the task: `fetch` rejects
+// with a TypeError when the network fails, and a gateway answers with a 5xx status while the server behind it restarts.
+function neverAnswered(error: unknown): boolean {
+  return error instanceof TypeError || (error instanceof SdkHttpError && (error.status ?? 0) >= SERVER_ERROR);
+}
 
 type Params = { _meta?: Record<string, unknown>; notifications?: { taskIds?: unknown } } | undefined;
 
@@ -87,9 +96,13 @@ export class TaskSubscription {
     signal.addEventListener('abort', stopped, { once: true });
     this.acknowledgement = setTimeout(() => this.settle('refused'), ACKNOWLEDGEMENT_WAIT_MS);
     this.channel.request('subscriptions/listen', { notifications: { taskIds: [this.taskId] } }, {
-      id: this.id, signal: AbortSignal.any([signal, closing.signal]),
+      id: this.id, signal: eitherSignal(signal, closing.signal),
       onNotification: (notification) => this.heard(notification, signal), onStreamEnd: () => this.ended(),
-    }).then(() => this.ended(), () => (closing.signal.aborted || signal.aborted ? undefined : this.ended()));
+    }).then(() => this.ended(), (error: unknown) => {
+      if (!closing.signal.aborted && !signal.aborted) {
+        this.failed(error);
+      }
+    });
     try {
       return await watched;
     } finally {
@@ -120,13 +133,14 @@ export class TaskSubscription {
     }
   }
 
-  // The one `tasks/get` of an acknowledged subscription. A task the server no longer knows ends the wait.
+  // The one `tasks/get` of an acknowledged subscription. A task the server no longer knows ends the wait, and a read
+  // that did not reach the server is left to the next subscription.
   private async read(signal: AbortSignal): Promise<void> {
     try {
       this.received(readTask(await this.channel.request('tasks/get', { taskId: this.taskId }, { signal })));
-    } catch {
+    } catch (error) {
       if (!signal.aborted) {
-        this.settle('unknown');
+        this.settle(neverAnswered(error) ? 'unreached' : 'unknown');
       }
     }
   }
@@ -140,6 +154,16 @@ export class TaskSubscription {
     if (end) {
       this.settle(end);
     }
+  }
+
+  // The subscription's request failed: it did not reach the server, or the server refused it.
+  private failed(error: unknown): void {
+    if (neverAnswered(error)) {
+      this.open = false;
+      this.settle('unreached');
+      return;
+    }
+    this.ended();
   }
 
   // The stream ended. Before an acknowledgement it was refused; after one, the read it started ends first.

@@ -8,6 +8,7 @@
 // anchors and hash routers read the fragment. A question whose encoded form passes `DRAFT_MAX_BYTES` stays
 // behind whole, since a cut could split a character in two.
 
+import { parsedAddress } from './address.ts';
 import { safariLink } from './walletRoute.ts';
 import type { WalletRoute } from './walletRoute.ts';
 
@@ -24,7 +25,7 @@ export const DRAFT_MAX_BYTES = 4096;
  */
 export function pageWithDraft(pageUrl: string, question: string): string | null {
   const text = question.trim();
-  const url = URL.parse(pageUrl);
+  const url = parsedAddress(pageUrl);
   if (!text || !url || !/^https?:$/.test(url.protocol) || url.hash || pageUrl.includes('#')) {
     return null;
   }
@@ -37,7 +38,7 @@ export function pageWithDraft(pageUrl: string, question: string): string | null 
  * holds no such question, holds one past `DRAFT_MAX_BYTES`, or does not decode.
  */
 export function draftOfPage(pageUrl: string): string | null {
-  const hash = URL.parse(pageUrl)?.hash ?? '';
+  const hash = parsedAddress(pageUrl)?.hash ?? '';
   const encoded = hash.startsWith(DRAFT_PREFIX) ? hash.slice(DRAFT_PREFIX.length) : '';
   if (!encoded || encoded.length > DRAFT_MAX_BYTES) {
     return null;

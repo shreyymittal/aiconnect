@@ -1,6 +1,8 @@
 // The question field while the visitor dictates: a live waveform drawn from the microphone's level, the
 // time spoken, the words as the transcription writes them, Cancel, and Done, which puts the transcript in
-// the field. Escape, and Back where the module holds the close request, cancel without closing the module.
+// the field. Until the browser opens the microphone the bar says nothing, so a screen reader hears that it listens
+// at the moment the visitor can speak. Escape, and Back where the module holds the close request, cancel without
+// closing the module.
 
 import { useContext } from 'react';
 import type { KeyboardEvent } from 'react';
@@ -34,6 +36,7 @@ function Waveform({ levels }: { levels: number[] }) {
 export function DictationBar({ dictation }: { dictation: DictationState }) {
   const { moduleMessages } = useModuleCopy();
   const transcribing = dictation.status === 'transcribing';
+  const listening = dictation.status === 'listening' ? moduleMessages.dictating : '';
   // Cancel, Done or the end of the recording takes the bar away, and the field gets the focus one of its buttons
   // held, with the transcript in it.
   const handoff = useFocusHandoff<HTMLDivElement>();
@@ -55,7 +58,7 @@ export function DictationBar({ dictation }: { dictation: DictationState }) {
     <div ref={handoff} className="aic-dictation" data-status={dictation.status} onKeyDown={onKeyDown}>
       <div className="aic-dictation-live" role="status">
         <span className="aic-visually-hidden">
-          {transcribing ? moduleMessages.transcribing : moduleMessages.dictating}
+          {transcribing ? moduleMessages.transcribing : listening}
         </span>
         {dictation.partial ? <p className="aic-dictation-words" dir="auto">{dictation.partial}</p> : null}
         <span className="aic-dictation-meter">

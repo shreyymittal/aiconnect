@@ -4,6 +4,7 @@
 // for the others, and an image only for a model that reads images.
 
 import { encodeBase64Text } from '../chatContent.ts';
+import { decodedSize } from '../toolResults.ts';
 import type { ContentPart, FilePart, ImagePart, ReadableParts } from '../types.ts';
 import type { AttachmentKind } from './attachmentPolicy.ts';
 import { blobDataUrl, preparedImage, UnreadableFileError } from './imagePrep.ts';
@@ -57,10 +58,10 @@ export async function prepareAttachment(
   return { ...facts, part, bytes: partBytes(part) };
 }
 
-// The bytes a base64 `data:` URL holds.
+// The bytes a base64 `data:` URL holds, excluding the padding that encodes no byte of the attachment.
 function partBytes(part: ImagePart | FilePart): number {
   const comma = part.url.indexOf(',');
-  return Math.floor(((part.url.length - comma - 1) * 3) / 4);
+  return decodedSize(part.url.slice(comma + 1));
 }
 
 // Whether the model reads the attachment as the page prepared it, for the interface to say so on its chip.

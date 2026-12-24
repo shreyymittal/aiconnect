@@ -4,7 +4,8 @@
 // button of a side panel or a full page sits where the site renders the element.
 
 import { builtInLauncherMessages, WAVE_ARCS, WAVE_STROKE_WIDTH } from '@tensorpass/aiconnect-react/launcher';
-import type { LauncherLocale, LauncherMessages } from '@tensorpass/aiconnect-react/launcher';
+import type { LauncherMessages } from '@tensorpass/aiconnect-react/launcher';
+import { spokenLanguage } from '../languageTag.ts';
 import launcherStyles from '@tensorpass/aiconnect-react/launchers.css';
 
 const HOST_STYLE = ':host{display:inline-block}:host([data-variant=popup]){display:contents}';
@@ -19,7 +20,7 @@ export interface StandIn {
 
 function copyOf(element: HTMLElement): LauncherMessages {
   const locale = element.getAttribute('locale') ?? 'en';
-  return builtInLauncherMessages[Object.hasOwn(builtInLauncherMessages, locale) ? locale as LauncherLocale : 'en'];
+  return builtInLauncherMessages[spokenLanguage(locale, builtInLauncherMessages) ?? 'en'];
 }
 
 function labelOf(element: HTMLElement, variant: string, copy: LauncherMessages): string {

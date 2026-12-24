@@ -24,7 +24,8 @@ test('a line of 16,000 characters of marks that never close is read once', () =>
   const units = [
     '[', '![', '[a](', '![a](', '[a](x', '![a](x', '[a](<', '[a](x((', '[a](x "', '**a', '*a', '**a *b* ', '**a*b',
     '*a **b** ', '*a **b', '**a * ', '*a * ', '**a\\*', '*a\\*', '**a \\* *b\\* ', '<', '<https://a', '<mailto:a',
-    '<https://a.com/x> ', '[<https://a.com>', '<br>', '<br ', '**a<br>', '[a<br>', '\x60<br> ',
+    '<https://a.com/x> ', '[<https://a.com>', '<br>', '<br ', '**a<br>', '[a<br>', '\x60<br> ', '**a \x60*\x60 ',
+    '*a \x60**\x60 ', '**\x60*', '**\x60a\x60\x60',
   ];
   for (const unit of units) {
     const time = readTime(unit.repeat(Math.ceil(16_000 / unit.length)));

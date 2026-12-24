@@ -25,6 +25,14 @@ final class AIConnect_Mcp {
 	// within the tool calls the SDK allows for one answer.
 	const MAX_CONTENT   = 8000;
 	const EXCERPT_WORDS = 40;
+	// The words of a query a search for any of them reads, the shortest word it keeps, and the characters of a long
+	// text's passage around them.
+	const MAX_WORDS      = 8;
+	const MIN_WORD       = 3;
+	const PASSAGE_LENGTH = 400;
+	// How far before a word the passage looks for the start of its sentence, and how far around it the passage
+	// counts the other words of the query.
+	const PASSAGE_LEAD = 200;
 	// The start of a block element's tag or of a line break, which separates words once markup is stripped. A
 	// space goes before it and wp_strip_all_tags() removes the tag whole, a quoted `>` in its attributes included.
 	const BLOCK_TAGS = '/<(?=\/?(?:address|article|aside|blockquote|br|caption|dd|details|div|dl|dt|figcaption|figure|footer|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|summary|table|tbody|td|tfoot|th|thead|tr|ul)\b)/i';
@@ -93,7 +101,10 @@ final class AIConnect_Mcp {
 		return array(
 			array(
 				'name'        => 'search_posts',
-				'description' => 'Search the posts and pages of this site. Returns each match with its id, title, address, date and excerpt. Use get_post with an id to read one in full.',
+				'description' => sprintf(
+					'Search the posts and pages of this site. Returns each match with its id, title, address, date and excerpt, those with every word first, then those with the most of them. A text longer than %s characters also gives passage, the part where the words appear, and passage_start, the start to give get_post to read from there. Use get_post with an id to read one in full.',
+					number_format( self::MAX_CONTENT )
+				),
 				'inputSchema' => array(
 					'type'       => 'object',
 					'properties' => array(
@@ -169,17 +180,90 @@ final class AIConnect_Mcp {
 			return self::tool_error( 'Give limit as a whole number of matches to return.' );
 		}
 		$limit   = max( 1, min( self::MAX_RESULTS, $limit ) );
+		$found   = fn( WP_Post $post ) => self::found_entry( $post, $query );
 		$entries = self::read_posts(
 			array(
 				's'              => $query,
 				'posts_per_page' => $limit,
 			),
-			array( self::class, 'summary' )
+			$found
 		);
+		if ( ! $entries ) {
+			$entries = self::any_word_matches( $query, $limit, $found );
+		}
 		if ( ! $entries ) {
 			return self::text( sprintf( 'No post or page matches "%s". Try other words.', $query ) );
 		}
 		return self::text( self::json( $entries ) );
+	}
+
+	/**
+	 * The posts that hold some of the query's words when none holds them all, those with the most first. WordPress
+	 * finds a post only when it holds every word, so on 18 December 2026 "classes cancellation refund" found nothing
+	 * on a page that says "Cancel up to 48 hours before a class for a full refund", and the visitor's model answered
+	 * that the site has no refund policy.
+	 *
+	 * @param string   $query The visitor's model's query.
+	 * @param int      $limit How many matches to return.
+	 * @param callable $read  Turns the loop's current post into the tool's entry.
+	 */
+	private static function any_word_matches( string $query, int $limit, callable $read ): array {
+		$words = self::query_words( $query );
+		if ( count( $words ) < 2 ) {
+			return array();
+		}
+		$held = array();
+		foreach ( $words as $word ) {
+			foreach ( self::post_ids( $word ) as $id ) {
+				$held[ $id ] = ( $held[ $id ] ?? 0 ) + 1;
+			}
+		}
+		// arsort() keeps the order WordPress gave the posts that hold as many words.
+		arsort( $held );
+		$ids = array_slice( array_keys( $held ), 0, $limit );
+		if ( ! $ids ) {
+			return array();
+		}
+		return self::read_posts(
+			array(
+				'post__in'       => $ids,
+				'orderby'        => 'post__in',
+				'posts_per_page' => count( $ids ),
+			),
+			$read
+		);
+	}
+
+	/**
+	 * The query's words a search for any of them reads: lower case, each once, of MIN_WORD characters or more, at
+	 * most MAX_WORDS.
+	 *
+	 * @param string $query The visitor's model's query.
+	 */
+	private static function query_words( string $query ): array {
+		$words = preg_split( '/[^\p{L}\p{N}]+/u', mb_strtolower( $query ), -1, PREG_SPLIT_NO_EMPTY );
+		$kept  = array_filter(
+			array_unique( false === $words ? array() : $words ),
+			fn( string $word ) => mb_strlen( $word ) >= self::MIN_WORD
+		);
+		return array_slice( array_values( $kept ), 0, self::MAX_WORDS );
+	}
+
+	/**
+	 * The ids of the posts that hold one word, among those any visitor can reach.
+	 *
+	 * @param string $word One word of the query.
+	 */
+	private static function post_ids( string $word ): array {
+		return ( new WP_Query(
+			self::reachable(
+				array(
+					's'              => $word,
+					'posts_per_page' => self::MAX_RESULTS,
+					'fields'         => 'ids',
+				)
+			)
+		) )->posts;
 	}
 
 	private static function get_post( array $arguments ): array {
@@ -229,15 +313,7 @@ final class AIConnect_Mcp {
 	 * @param callable $read  Turns the loop's current post into the tool's entry.
 	 */
 	private static function read_posts( array $query, callable $read ): array {
-		$posts   = new WP_Query(
-			$query + array(
-				'post_type'           => self::public_types(),
-				'post_status'         => 'publish',
-				'has_password'        => false,
-				'ignore_sticky_posts' => true,
-				'no_found_rows'       => true,
-			)
-		);
+		$posts   = new WP_Query( self::reachable( $query ) );
 		$entries = array();
 		while ( $posts->have_posts() ) {
 			$posts->the_post();
@@ -245,6 +321,22 @@ final class AIConnect_Mcp {
 		}
 		wp_reset_postdata();
 		return $entries;
+	}
+
+	/**
+	 * A query's own arguments, kept to the posts any visitor can reach: published, without a password, of a public
+	 * post type.
+	 *
+	 * @param array $query The query's own arguments.
+	 */
+	private static function reachable( array $query ): array {
+		return $query + array(
+			'post_type'           => self::public_types(),
+			'post_status'         => 'publish',
+			'has_password'        => false,
+			'ignore_sticky_posts' => true,
+			'no_found_rows'       => true,
+		);
 	}
 
 	private static function public_types(): array {
@@ -262,9 +354,11 @@ final class AIConnect_Mcp {
 	}
 
 	/**
-	 * The post with the part of its text that begins at start. A text that does not fit in one part gives its
-	 * whole length, and next_start until the last part, so the model knows the text goes on and can read the rest
-	 * before it answers from the page.
+	 * The post with the part of its text that begins at start. A text that does not fit in one part gives its whole
+	 * length, and until the last part next_start and a note that says in words where the next part starts. On
+	 * 18 December 2026 a model given only length and next_start read the first 8,000 characters of a page of 11,767,
+	 * answered that the page had no refund policy and never read the part that held it. The note and the numbers
+	 * come before the text, so the model reads that the text goes on before it reads the text.
 	 *
 	 * @param WP_Post $post  The loop's current post.
 	 * @param int     $start Where the part begins, in characters.
@@ -272,14 +366,80 @@ final class AIConnect_Mcp {
 	private static function full_entry( WP_Post $post, int $start ): array {
 		$content = self::plain_text( self::shown_content( $post ) );
 		$length  = mb_strlen( $content );
-		$entry   = self::summary( $post ) + array( 'content' => mb_substr( $content, $start, self::MAX_CONTENT ) );
+		$entry   = self::summary( $post );
 		if ( $start > 0 || $length > self::MAX_CONTENT ) {
 			$entry['length'] = $length;
 		}
-		if ( $start + self::MAX_CONTENT < $length ) {
-			$entry['next_start'] = $start + self::MAX_CONTENT;
+		$end = min( $length, $start + self::MAX_CONTENT );
+		if ( $end < $length ) {
+			$entry['next_start'] = $end;
+			$entry['note']       = sprintf(
+				'This part holds characters %1$d to %2$d of %3$d. The text goes on: call get_post with id %4$d and start %2$d to read the next part before you answer from this text.',
+				$start,
+				$end,
+				$length,
+				$post->ID
+			);
 		}
-		return $entry;
+		return $entry + array( 'content' => mb_substr( $content, $start, self::MAX_CONTENT ) );
+	}
+
+	/**
+	 * A search's match: the post's summary and, for a text longer than one part of get_post, the passage where the
+	 * query's words appear and where it starts, so the model reads the answer of a long page wherever it sits.
+	 *
+	 * @param WP_Post $post  The loop's current post.
+	 * @param string  $query The visitor's model's query.
+	 */
+	private static function found_entry( WP_Post $post, string $query ): array {
+		$entry   = self::summary( $post );
+		$content = self::plain_text( self::shown_content( $post ) );
+		if ( mb_strlen( $content ) <= self::MAX_CONTENT ) {
+			return $entry;
+		}
+		$start = self::passage_start( $content, self::query_words( $query ) );
+		if ( null === $start ) {
+			return $entry;
+		}
+		return $entry + array(
+			'passage'       => mb_substr( $content, $start, self::PASSAGE_LENGTH ),
+			'passage_start' => $start,
+		);
+	}
+
+	/**
+	 * Where the passage of a long text begins: at the start of the sentence that holds a word of the query, the one
+	 * with the most of the query's other words around it, the first of those. Null when the text holds none of them.
+	 *
+	 * @param string $content The post's text.
+	 * @param array  $words   The query's words.
+	 */
+	private static function passage_start( string $content, array $words ): ?int {
+		$best = null;
+		$most = 0;
+		foreach ( $words as $word ) {
+			$at = mb_stripos( $content, $word );
+			if ( false === $at ) {
+				continue;
+			}
+			$around = mb_substr( $content, max( 0, $at - self::PASSAGE_LEAD ), 2 * self::PASSAGE_LEAD );
+			$count  = count( array_filter( $words, fn( string $other ) => false !== mb_stripos( $around, $other ) ) );
+			if ( $count > $most || ( $count === $most && $at < $best ) ) {
+				$best = $at;
+				$most = $count;
+			}
+		}
+		if ( null === $best ) {
+			return null;
+		}
+		$lead   = max( 0, $best - self::PASSAGE_LEAD );
+		$before = mb_substr( $content, $lead, $best - $lead );
+		$ends   = preg_match_all( '/[.!?]\s/u', $before, $found, PREG_OFFSET_CAPTURE );
+		if ( ! $ends ) {
+			return $lead;
+		}
+		$last = end( $found[0] );
+		return $lead + mb_strlen( substr( $before, 0, $last[1] ) ) + 2;
 	}
 
 	/**

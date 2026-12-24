@@ -270,7 +270,9 @@ test('a bare address the guards do not allow stays as its words, inside bold tex
     { kind: 'text', text: 'Go to ' },
     { kind: 'strong', runs: [{ kind: 'text', text: 'attacker.example/x' }] },
     { kind: 'text', text: ' or ' },
-    { kind: 'link', runs: [{ kind: 'text', text: 'cafe.example/menu' }], href: 'https://cafe.example/menu' },
+    {
+      kind: 'link', runs: [{ kind: 'text', text: 'cafe.example/menu' }], href: 'https://cafe.example/menu', address: true,
+    },
   ]);
 });
 

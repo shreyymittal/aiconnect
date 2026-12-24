@@ -49,6 +49,28 @@ test('the landing takes a session once: the code\'s fragment leaves the address,
   assert.equal(await again.connection.connect(), null);
 });
 
+test('a router that writes the landing\'s fragment back after the page took it, as Next.js does as it hydrates, '
+  + 'sees it dropped again, and a fragment the site sets afterwards stays', async () => {
+  const { app, env } = await handedOver({ bound: false });
+  const landing = app.landing!;
+  const landed = anotherTab(env, landing);
+  assert.equal(landed.tab.address.href, 'https://shop.example/');
+  assert.equal(landed.tab.address.later.length, 1);
+  landed.tab.address.href = landing;
+  landed.tab.address.runLater();
+  assert.equal(landed.tab.address.href, 'https://shop.example/');
+  landed.tab.address.href = 'https://shop.example/#reviews';
+  landed.tab.address.runLater();
+  assert.equal(landed.tab.address.href, 'https://shop.example/#reviews');
+});
+
+test('a page without a landing watches no address', () => {
+  const { env } = setup({ bound: false });
+  const plain = anotherTab(env, 'https://shop.example/books#reviews');
+  assert.equal(plain.tab.address.later.length, 0);
+  assert.equal(plain.tab.address.href, 'https://shop.example/books#reviews');
+});
+
 test('a landing for a session this browser never handed over, as another app\'s hand over brings, connects nothing',
   async () => {
     const { app, env } = setup({ bound: false });

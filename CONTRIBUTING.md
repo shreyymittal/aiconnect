@@ -42,6 +42,26 @@ AI Wallet, the extension, is proprietary software in its own repository. A chang
 
 The connectors, the AI providers the wallet holds, are part of the wallet's code, so this repository has none. To propose a provider, use the form at https://tensorpass.app/connectors/propose: the team reads the provider's documentation, answers within one working day and writes the connector.
 
+## Pick an issue
+
+The roadmap board at https://github.com/orgs/tensorpass/projects/1 lists the work open to contributors. Its column Ready holds the issues you can start now, Blocked the steps that wait for an earlier step, and Ideas the proposals that wait for a maintainer's decision.
+
+The labels say what an issue needs:
+
+1. `good first issue`: a small change in one place, to start in the repository.
+2. `help wanted`: the maintainers welcome a pull request for it.
+3. `accepted`: a maintainer accepted the feature, so it can be built.
+4. `roadmap`: a step of a roadmap issue, built exactly as that issue describes, as rule 6 of the [direction of the project](#direction-of-the-project) says.
+
+Claim the issue before you build it, and build on the work already there:
+
+1. Look at the issue's assignees and at the pull requests its Development box lists. When an open pull request answers the issue, build on it: review it, suggest changes in your review, or open a pull request to its branch.
+2. When nobody holds the issue, comment `/claim` on it. The issue is assigned to you for 7 days, and one person holds 2 issues at most. Open a pull request that links the issue with `Fixes #number` within those 7 days; a draft pull request counts. With no pull request after 7 days, the claim is released for the next person. A comment `/unclaim` gives the issue back sooner.
+3. A feature request can be claimed once it carries the label `accepted`. An issue about AI Wallet cannot be claimed, since the wallet's code is not public.
+4. A pull request for an issue that an earlier open pull request of someone else answers, or that someone else holds, gets the label `duplicate` and a comment that points to the earlier work. It is closed unless its description links the earlier pull request and says what it does better.
+
+The check `Issue claims` answers each `/claim` within a minute and applies points 2 and 4 every 30 minutes.
+
 ## Set up
 
 You need Node.js 26 or later and npm. The repository is one npm workspace. Its `.npmrc` sets `engine-strict`, so `npm ci` on an older Node.js stops with `EBADENGINE` before it installs anything.
@@ -128,7 +148,7 @@ An issue about a guard is filed with the Guard report form, whose fields are all
 ## Send a pull request
 
 1. Link the issue the pull request answers. A change of behaviour or a new feature needs an issue a maintainer accepted first. A typo, a broken link or a test that only adds coverage needs no issue.
-2. Check that no open pull request answers the same issue. When one does, review it or comment there. The first complete pull request for an issue is the one reviewed, and a later one is closed unless it says what it does better. When the author of the issue wrote that they would send the pull request, leave it to them for 3 days.
+2. Check that no open pull request answers the same issue and that nobody else holds it, as [Pick an issue](#pick-an-issue) says. When a pull request does, build on it. The first complete pull request for an issue is the one reviewed, and a later one is closed unless it says what it does better. When the author of the issue wrote that they would send the pull request, leave it to them for 3 days.
 3. Work on a branch of your fork, with one subject per pull request.
 4. Add a test beside the file it tests that fails on main and passes with your change. Paste the line it prints on main in the pull request.
 5. Run the five commands of the table above, the way the continuous integration job runs them, and tick them in the pull request. A box you tick is a command you ran in full.

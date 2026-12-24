@@ -1,7 +1,8 @@
 // The copy of the web accounts in each built in language: the sign ins a visitor without the wallet is
 // offered, the step while the sign in window is open, why a sign in did not go through, the account
 // that answers once signed in, and the key a sign out leaves working. `{account}` stands for the account's
-// name, such as OpenRouter. A site passes `webMessages` to the provider to word them its own way.
+// name, such as OpenRouter. A site passes `webMessages` to the provider to word them its own way, and a word it
+// leaves out takes the built in one of the page's language (webCopyOf).
 
 import type { WebAccountId, WebSignInFailure } from '@tensorpass/aiconnect';
 import type { Locale } from './pickerMessages.ts';
@@ -280,6 +281,22 @@ const zh: WebAccountMessages = {
 };
 
 export const builtInWebMessages: Record<Locale, WebAccountMessages> = { en, fr, he, ar, zh };
+
+// A site's own words laid over the built in words of the page's language, set by set, so a word its object leaves out
+// shows the built in word. A site that wrote its words for an earlier version lacks the words added since, such as the
+// free answers' of 0.1.25, which the modules would otherwise read from an undefined set and stop the page's render.
+export function webCopyOf(locale: Locale, own: WebAccountMessages): WebAccountMessages {
+  const builtIn = builtInWebMessages[locale];
+  return {
+    ...builtIn,
+    ...own,
+    answers: { ...builtIn.answers, ...own.answers },
+    failures: { ...builtIn.failures, ...own.failures },
+    activeKey: { ...builtIn.activeKey, ...own.activeKey },
+    plan: { ...builtIn.plan, ...own.plan },
+    free: { ...builtIn.free, ...own.free },
+  };
+}
 
 // A message with the account's name in place of `{account}`.
 export function withAccount(message: string, accountName: string): string {

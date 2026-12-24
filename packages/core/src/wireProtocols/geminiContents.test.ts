@@ -27,6 +27,16 @@ test('a nullable enum keeps null among its values, so the null its type allows p
   assert.deepEqual(properties.genre, { type: 'string', enum: ['novel', 'poetry'] });
 });
 
+// A null description went on to AI Wallet, which refuses a tool whose description is not a text with a 400. The chat
+// completions reader reads a null description as an empty one too.
+test('a function declared with a null description reads with an empty one, as one declared without', () => {
+  const { request } = geminiContents.read({
+    contents: QUESTION,
+    tools: [{ functionDeclarations: [{ name: 'search', description: null }, { name: 'reserve' }] }],
+  }, URL_GENERATE);
+  assert.deepEqual(request.tools?.map((tool) => tool.description), ['', '']);
+});
+
 test('the int64 bounds Google\'s Gen AI SDK writes as strings become the integers JSON Schema takes', () => {
   const { request } = geminiContents.read({
     contents: QUESTION,
@@ -265,6 +275,98 @@ test('consecutive model contents are one answer, as a chat keeps a streamed answ
   ]);
 });
 
+// The AI SDK's google() models send each text part of a tool's result as a function response of its own for a Gemini 2
+// model, all answering the same call, with the parts' media in between.
+test('function responses that answer the same call read as one result, a response to a line', () => {
+  const piece = (content: string) => ({ functionResponse: { id: 'c1', name: 'search', response: { content } } });
+  const { request } = geminiContents.read({
+    contents: [
+      ...QUESTION,
+      { role: 'model', parts: [{ functionCall: { id: 'c1', name: 'search', args: { q: 'Dune' } } }] },
+      { role: 'user', parts: [
+        piece('Dune, 12 EUR'), { inlineData: { mimeType: 'image/png', data: 'iVBO' } }, piece('Dune Messiah, 10 EUR'),
+      ] },
+    ],
+  }, URL_GENERATE);
+  assert.deepEqual(request.messages.slice(2), [
+    {
+      role: 'tool', toolCallId: 'c1', name: 'search',
+      content: '{"content":"Dune, 12 EUR"}\n{"content":"Dune Messiah, 10 EUR"}',
+    },
+    { role: 'user', content: [{ type: 'image', url: 'data:image/png;base64,iVBO' }] },
+  ]);
+});
+
+test('a response without an id answers an open call of its name only, and a call answered before stays shut', () => {
+  const piece = (title: string) => ({ functionResponse: { name: 'search', response: { title } } });
+  const call = { role: 'model', parts: [{ functionCall: { name: 'search', args: {} } }] };
+  const refusal = { status: 400, message: 'A function response answers search, which no open call made' };
+  const contents = [...QUESTION, call, { role: 'user', parts: [piece('Dune')] }];
+  assert.deepEqual(geminiContents.read({ contents }, URL_GENERATE).request.messages.at(-1), {
+    role: 'tool', toolCallId: 'call_1', name: 'search', content: '{"title":"Dune"}',
+  });
+  const pieces = [...QUESTION, call, { role: 'user', parts: [piece('Dune'), piece('Emma')] }];
+  assert.throws(() => geminiContents.read({ contents: pieces }, URL_GENERATE), refusal);
+  const late = [
+    ...contents, { role: 'model', parts: [{ text: 'Two books.' }] }, { role: 'user', parts: [piece('Ulysses')] },
+  ];
+  assert.throws(() => geminiContents.read({ contents: late }, URL_GENERATE), refusal);
+});
+
+// Two parallel calls of one name, each answered in two pieces. Joined by name, call 1 got only its first piece and
+// call 2 got the three others, so the model read a Dune price as Emma's.
+test('pieces join by their call id only, so two parallel calls of one name keep their own results', () => {
+  const call = (id?: string) => ({ functionCall: { id, name: 'search', args: {} } });
+  const piece = (title: string, id?: string) => ({ functionResponse: { id, name: 'search', response: { title } } });
+  const read = (first?: string, second?: string) => geminiContents.read({ contents: [
+    ...QUESTION,
+    { role: 'model', parts: [call(first), call(second)] },
+    { role: 'user', parts: [
+      piece('Dune, 12 EUR', first), piece('Dune Messiah, 10 EUR', first),
+      piece('Emma, 8 EUR', second), piece('Emma (Penguin), 9 EUR', second),
+    ] },
+  ] }, URL_GENERATE).request.messages.slice(2);
+  assert.deepEqual(read('c1', 'c2'), [
+    {
+      role: 'tool', toolCallId: 'c1', name: 'search',
+      content: '{"title":"Dune, 12 EUR"}\n{"title":"Dune Messiah, 10 EUR"}',
+    },
+    {
+      role: 'tool', toolCallId: 'c2', name: 'search',
+      content: '{"title":"Emma, 8 EUR"}\n{"title":"Emma (Penguin), 9 EUR"}',
+    },
+  ]);
+  assert.throws(() => read(), { status: 400, message: 'A function response answers search, which no open call made' });
+});
+
+test('a file part whose type, data, name or address is not a text is refused with a 400 that names the field', () => {
+  const read = (part: Record<string, unknown>) => geminiContents.read(
+    { contents: [{ role: 'user', parts: [{ text: 'What is on this page?' }, part] }] }, URL_GENERATE,
+  );
+  const refused = (part: Record<string, unknown>, field: string) => assert.throws(() => read(part), {
+    status: 400, message: `The field ${field} of the request is not a text`,
+  }, JSON.stringify(part));
+  for (const mimeType of [7, true, ['image/png'], { type: 'image/png' }]) {
+    refused({ inlineData: { mimeType, data: 'iVBO' } }, 'inlineData.mimeType');
+    refused({ fileData: { mimeType, fileUri: 'https://example.com/cover.png' } }, 'fileData.mimeType');
+  }
+  for (const fileUri of [7, ['https://example.com/cover.png'], {}, null, undefined]) {
+    refused({ fileData: { mimeType: 'image/png', fileUri } }, 'fileData.fileUri');
+    refused({ fileData: { mimeType: 'application/pdf', fileUri } }, 'fileData.fileUri');
+  }
+  for (const data of [7, ['iVBO'], { toString: null }, null, undefined]) {
+    refused({ inlineData: { mimeType: 'image/png', data } }, 'inlineData.data');
+  }
+  for (const displayName of [7, ['notes.txt'], {}]) {
+    refused({ inlineData: { mimeType: 'text/plain', data: 'SGk=', displayName } }, 'inlineData.displayName');
+  }
+  // A file part of the right shape reads as before.
+  const { request } = read({ fileData: { mimeType: 'image/png', fileUri: 'https://example.com/cover.png' } });
+  assert.deepEqual(request.messages.at(-1)?.content, [
+    { type: 'text', text: 'What is on this page?' }, { type: 'image', url: 'https://example.com/cover.png' },
+  ]);
+});
+
 test('a calling mode Gemini does not know is refused with a 400 that names it, where the model chose freely', () => {
   const tools = [{ functionDeclarations: [{ name: 'search' }] }];
   const read = (mode: string) => geminiContents.read(
@@ -278,4 +380,49 @@ test('a calling mode Gemini does not know is refused with a 400 that names it, w
     const refusal = { status: 400, message: `AI Wallet does not take the ${mode} function calling mode` };
     assert.throws(() => read(mode), refusal, mode);
   }
+});
+
+// The fastest of five reads of a body, so one pause of the garbage collector or of a loaded machine counts for nothing.
+function fastestRead(contents: unknown[]): number {
+  let fastest = Infinity;
+  for (let run = 0; run < 5; run += 1) {
+    const started = performance.now();
+    geminiContents.read({ contents }, URL_GENERATE);
+    fastest = Math.min(fastest, performance.now() - started);
+  }
+  return fastest;
+}
+
+test('many streamed model chunks merge in linear time, so a follow-up does not pay for each past piece again', () => {
+  const answer = 'Dune costs 120 SEK. '.repeat(1600);
+  const pieces = 8000;
+  const size = answer.length / pieces;
+  const texts = Array.from({ length: pieces }, (_, i) => ({ text: answer.slice(i * size, (i + 1) * size) }));
+  const question = { role: 'user', parts: [{ text: 'Price?' }] };
+  const followUp = { role: 'user', parts: [{ text: 'In stock?' }] };
+  const contents = [question, ...texts.map((part) => ({ role: 'model', parts: [part] })), followUp];
+  const { request } = geminiContents.read({ contents }, URL_GENERATE);
+  assert.deepEqual(request.messages, [
+    { role: 'user', content: 'Price?' },
+    { role: 'assistant', content: answer },
+    { role: 'user', content: 'In stock?' },
+  ]);
+  assert.equal(contents[1].parts.length, 1);
+  // The same answer in one content of 8,000 parts reads in linear time on main too, and the machine's load slows
+  // both reads alike. On main, turns() copied every earlier part at each chunk: 8,000 chunks read in 190 to 260 ms
+  // on a quiet machine, over 100 times the one content.
+  const chunked = fastestRead(contents);
+  const whole = fastestRead([question, { role: 'model', parts: texts }, followUp]);
+  assert.ok(chunked < whole * 10 + 20, `8,000 chunks: ${chunked.toFixed(1)} ms, one content: ${whole.toFixed(1)} ms`);
+});
+
+test('a model content of 200,000 parts after another one is read, where spreading them overflowed the stack', () => {
+  const parts = Array.from({ length: 200_000 }, () => ({ text: 'a' }));
+  const { request } = geminiContents.read({ contents: [
+    { role: 'user', parts: [{ text: 'Price?' }] },
+    { role: 'model', parts: [{ text: 'Dune ' }] },
+    { role: 'model', parts },
+    { role: 'user', parts: [{ text: 'In stock?' }] },
+  ] }, URL_GENERATE);
+  assert.equal(request.messages[1].content, `Dune ${'a'.repeat(200_000)}`);
 });

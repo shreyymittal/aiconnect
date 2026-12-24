@@ -15,11 +15,25 @@ export interface ModuleCopy {
 
 export const ModuleCopyContext = createContext<ModuleCopy | null>(null);
 
-// The copy of a language, which is English when the host names none. The words the host sets replace the
-// built in ones of that language.
+// The language of the copy for the host's code. The prop is typed to the codes the modules ship, and a page in
+// JavaScript may still pass another, such as `ar-EG` from `navigator.language`: reading its copy threw
+// "Cannot read properties of undefined (reading 'dir')" and React unmounted the page. Such a code gets English
+// and a console error that names the codes, as the Web Components' locale attribute does.
+function shippedLocale(locale: string): Locale {
+  if (Object.hasOwn(builtInModuleMessages, locale)) {
+    return locale as Locale;
+  }
+  console.error(`AI Connect speaks ${Object.keys(builtInModuleMessages).join(', ')}, not ${locale}.`);
+  return 'en';
+}
+
+// The copy of a language, which is English when the host names none or a code the modules do not ship. The
+// words the host sets replace the built in ones of that language. Both providers read the locale through here,
+// so every other copy they look up by language reads a shipped code too.
 export function moduleCopyOf(locale: Locale = 'en', overrides?: Partial<ModuleMessages>): ModuleCopy {
-  const builtIn = builtInModuleMessages[locale];
-  return { locale, moduleMessages: overrides ? { ...builtIn, ...overrides } : builtIn };
+  const shipped = shippedLocale(locale);
+  const builtIn = builtInModuleMessages[shipped];
+  return { locale: shipped, moduleMessages: overrides ? { ...builtIn, ...overrides } : builtIn };
 }
 
 export function useModuleCopy(): ModuleCopy {

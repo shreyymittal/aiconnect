@@ -7,6 +7,7 @@
 // conversation ends: a stopped run starts no factor check and sends no request for a second person, and withdraws a
 // request for a second person that the site answers after Stop.
 
+import { eitherSignal } from '../eitherSignal.ts';
 import { toolError } from '../toolError.ts';
 import type { ChatMessage, ProviderSession, ToolCall, ToolDefinition } from '../types.ts';
 import { untilStopped } from '../untilStopped.ts';
@@ -208,7 +209,7 @@ async function checkFactor(context: GateContext, verifyAction: NonNullable<Secon
     return { declined: undefined };
   }
   const ended = new AbortController();
-  const signal = context.signal ? AbortSignal.any([context.signal, ended.signal]) : ended.signal;
+  const signal = eitherSignal(context.signal, ended.signal);
   try {
     const token: unknown = await answerWithin(verifyAction({ ...request, signal }), remainingMs, context.signal);
     if (token === EXPIRED) {

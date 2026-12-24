@@ -6,7 +6,8 @@ import { test } from 'node:test';
 import { WALLET_FAILURE_CODES, WalletRequestError } from '@tensorpass/aiconnect';
 import type { WalletFailureCode } from '@tensorpass/aiconnect';
 import { builtInMessages, refusalStep } from '../messages.ts';
-import { builtInFailureMessages, failureText } from './failureMessages.ts';
+import { builtInFailureMessages, failureCopyOf, failureText } from './failureMessages.ts';
+import type { FailureMessages } from './failureMessages.ts';
 
 const en = builtInFailureMessages.en;
 const failure = (code: WalletFailureCode, status = 403) => new WalletRequestError('technical words', status, undefined,
@@ -77,4 +78,15 @@ test('the connect window names the wallet in its steps and words a failure from 
     { account: '', host: 'extension', messages: en });
   assert.deepEqual(locked, { title: 'AI Wallet could not connect', text: 'AI Wallet is locked. Unlock it, then try '
     + 'again.', action: 'Try again' });
+});
+
+test('failure words written before the free answers keep the site\'s lines and give the new codes their own', () => {
+  const codes = Object.fromEntries(Object.entries(en.codes).filter(([code]) => !code.startsWith('free_')));
+  const own = { ...en, codes: { ...codes, wallet_locked: 'Your wallet is locked.' }, generic: 'Oops.' };
+  const messages = failureCopyOf('fr', own as unknown as FailureMessages);
+  const context = { account: 'TensorPass', host: null, messages };
+  assert.equal(failureText(failure('free_used'), context), builtInFailureMessages.fr.codes.free_used);
+  assert.equal(failureText(failure('wallet_locked'), { ...context, host: 'extension' }), 'Your wallet is locked.');
+  assert.equal(failureText(new Error('no code'), context), 'Oops.');
+  assert.deepEqual(messages.web, en.web);
 });

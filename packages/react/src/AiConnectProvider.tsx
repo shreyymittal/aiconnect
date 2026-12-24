@@ -1,15 +1,18 @@
 // Holds the AiConnect client for a React tree, the copy of the connect window and of the interface
 // modules in the page's language, and renders the connect window when it is open. It supplies
-// ModuleCopyContext, where the modules' conversation parts read their copy.
+// ModuleCopyContext, where the modules' conversation parts read their copy. It also forgets the conversations the
+// tab kept for a web sign in that ended, on whichever page sees it end, whatever chat the page shows
+// (savedConversation.ts).
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import type { AiConnect, ConnectionState } from '@tensorpass/aiconnect';
 import { ConnectModal } from './ConnectModal.tsx';
-import { builtInFailureMessages, builtInMessages } from './messages.ts';
+import { builtInFailureMessages, builtInMessages, failureCopyOf } from './messages.ts';
 import type { FailureMessages, Locale, ModuleMessages, PickerMessages } from './messages.ts';
 import { ModuleCopyContext, moduleCopyOf } from './ModuleCopyContext.ts';
-import { builtInWebMessages } from './webAccountMessages.ts';
+import { forgetEndedSignIns } from './savedConversation.ts';
+import { builtInWebMessages, webCopyOf } from './webAccountMessages.ts';
 import type { WebAccountMessages } from './webAccountMessages.ts';
 
 interface AiConnectContextValue {
@@ -37,8 +40,9 @@ export interface AiConnectProviderProps {
   locale?: Locale;
   messages?: PickerMessages;
   moduleMessages?: ModuleMessages;
+  // The words of the web accounts' sign ins, laid over the built in ones of the page's language (webCopyOf).
   webMessages?: WebAccountMessages;
-  // The words of each failure, in place of the built in ones of the page's language.
+  // The words of each failure, laid over the built in ones of the page's language (failureCopyOf).
   failureMessages?: FailureMessages;
   children: ReactNode;
 }
@@ -61,18 +65,29 @@ export function AiConnectProvider(props: AiConnectProviderProps) {
     }
   }), [client]);
 
+  // Forgets the tab's conversations of a web sign in that ended: signed out on this page or in another tab, ended by
+  // its provider, or replaced by another sign in. A page that loads after it ended reads the state it starts with.
+  useEffect(() => {
+    const forgetEnded = (next: ConnectionState) => forgetEndedSignIns(next, client.webAccounts);
+    forgetEnded(client.state);
+    return client.subscribe(forgetEnded);
+  }, [client]);
+
+  // The copy's locale is a code the modules ship, English for any other, so the picker, the web accounts and the
+  // failures read their words in the same language as the modules.
   const copy = useMemo(() => moduleCopyOf(locale, moduleMessages), [locale, moduleMessages]);
+  const shipped = copy.locale;
   const value = useMemo(() => ({
     client,
     state,
     ...copy,
-    messages: messages ?? builtInMessages[locale],
-    webMessages: webMessages ?? builtInWebMessages[locale],
-    failureMessages: failureMessages ?? builtInFailureMessages[locale],
+    messages: messages ?? builtInMessages[shipped],
+    webMessages: webMessages ? webCopyOf(shipped, webMessages) : builtInWebMessages[shipped],
+    failureMessages: failureMessages ? failureCopyOf(shipped, failureMessages) : builtInFailureMessages[shipped],
     isPickerOpen,
     openPicker,
     closePicker,
-  }), [client, state, copy, messages, webMessages, failureMessages, locale, isPickerOpen, openPicker, closePicker]);
+  }), [client, state, copy, shipped, messages, webMessages, failureMessages, isPickerOpen, openPicker, closePicker]);
 
   return (
     <ModuleCopyContext.Provider value={copy}>

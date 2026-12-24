@@ -88,3 +88,20 @@ test('the locale attribute takes a language the modules speak, and English for a
   }
   assert.equal(error.mock.callCount(), 5);
 });
+
+test('a regional tag enables the language it belongs to', (t) => {
+  const error = t.mock.method(console, 'error', () => undefined);
+  const localeFor = (value: string) => localeOf(fakeElement({ locale: value }));
+  const regional = [
+    ['ar-EG', 'ar'], ['ar-SA', 'ar'], ['AR-eg', 'ar'], ['fr_CA', 'fr'], ['fr-CA', 'fr'], [' he-IL ', 'he'],
+  ];
+  for (const [tag, language] of regional) {
+    assert.equal(localeFor(tag), language, tag);
+  }
+  assert.equal(error.mock.callCount(), 0);
+  // A region of a language the modules do not speak, or a name that only starts like one, is still English.
+  for (const tag of ['de-AT', 'arabic', 'constructor-x', '-ar']) {
+    assert.equal(localeFor(tag), 'en', tag);
+  }
+  assert.equal(error.mock.callCount(), 4);
+});

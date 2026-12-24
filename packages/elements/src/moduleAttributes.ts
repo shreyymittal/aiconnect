@@ -11,6 +11,7 @@
 import type { ApprovalMode, ApprovalSetting, GuardPolicy, ToolSource } from '@tensorpass/aiconnect';
 import type { AttachmentPolicy } from '@tensorpass/aiconnect/attachments';
 import { builtInModuleMessages } from '@tensorpass/aiconnect-react';
+import { spokenLanguage } from './languageTag.ts';
 import type { ReactNode } from 'react';
 import type { AiModuleProps, Locale, ModuleCredit } from '@tensorpass/aiconnect-react';
 
@@ -156,8 +157,9 @@ export function localeOf(element: HTMLElement): Locale {
   if (locale === null) {
     return 'en';
   }
-  if (Object.hasOwn(builtInModuleMessages, locale)) {
-    return locale as Locale;
+  const spoken = spokenLanguage(locale, builtInModuleMessages);
+  if (spoken) {
+    return spoken;
   }
   console.error(`<${element.localName}> speaks ${Object.keys(builtInModuleMessages).join(', ')}, not ${locale}.`);
   return 'en';

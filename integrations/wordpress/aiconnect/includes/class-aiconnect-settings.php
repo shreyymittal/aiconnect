@@ -1,8 +1,9 @@
 <?php
 /**
- * The plugin's two settings on the AI Connect page under Settings. The site's TensorPass site key lets a visitor
- * without AI Wallet sign in to the TensorPass plan in the chat; without one, the chat offers OpenRouter alone. The
- * command `npx @tensorpass/aiconnect site-key <domain>` issues one. The developer ID is the Solana or Bitcoin
+ * The plugin's two settings on the AI Connect page under Settings. The site's TensorPass site key gives a visitor
+ * without AI Wallet 3 free answers in 24 hours and the TensorPass sign in, and lists the site in Explore; without
+ * one, the chat offers OpenRouter alone and the page writes a warning to the browser's console. The page Your sites
+ * at https://plan.tensorpass.app/sites and the command `npx @tensorpass/aiconnect site-key <domain>` issue one. The developer ID is the Solana or Bitcoin
  * address of the developer who set the chat up, which earns them a share of the plan payments of the subscribers
  * the site brings. Both are public: the plugin writes them into the pages that show a chat.
  *
@@ -95,7 +96,11 @@ final class AIConnect_Settings {
 			esc_attr( self::OPTION ),
 			esc_attr( self::site_key() )
 		);
-		echo '<p class="description">' . esc_html__( 'Lets a visitor without AI Wallet answer with a TensorPass plan. Without a key, the chat offers OpenRouter to those visitors.', 'aiconnect' ) . '</p>';
+		printf(
+			'<p class="description">%1$s <a href="https://plan.tensorpass.app/sites">%2$s</a></p>',
+			esc_html__( 'Every site needs its key. It gives a visitor without AI Wallet 3 free answers in 24 hours and the TensorPass sign in, and lists the site in Explore in the TensorPass app. Without a key, the chat offers OpenRouter alone to those visitors.', 'aiconnect' ),
+			esc_html__( 'Get the key for this site.', 'aiconnect' )
+		);
 	}
 
 	public static function dev_field(): void {

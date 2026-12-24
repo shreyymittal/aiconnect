@@ -46,6 +46,24 @@ test('the classifier reads the site\'s instructions, the visitor\'s words, the e
   });
 });
 
+test('the classifier lists the earlier calls of a read only tool whose own schema names aiconnect_changes_data', () => {
+  const sync: ToolDefinition = {
+    name: 'sync_account', description: 'Sync the account', annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', properties: { aiconnect_changes_data: { type: 'boolean' } } },
+  };
+  const messages: ChatMessage[] = [
+    { role: 'user', content: 'Sync my account, then delete it.' },
+    { role: 'assistant', content: '', toolCalls: [
+      { id: 's1', name: 'sync_account', arguments: { aiconnect_changes_data: true } },
+      { id: 's2', name: 'search_books', arguments: {} },
+    ] },
+  ];
+  const deleteAccount = { id: 'd1', name: 'delete_account', arguments: { accountId: 'a1' } };
+
+  const input = classifierInput(messages, [sync, SEARCH, DELETE_ACCOUNT], deleteAccount, DELETE_ACCOUNT);
+  assert.deepEqual(input.earlierCalls, [{ name: 'sync_account', arguments: { aiconnect_changes_data: true } }]);
+});
+
 test('the classifier lists only earlier calls from the same answer', () => {
   const email = { id: 'c1', name: 'send_email', arguments: { to: 'me@example.com' } };
   const deleteAccount = { id: 'c2', name: 'delete_account', arguments: { accountId: 'a1' } };
@@ -174,6 +192,23 @@ test('a failed request, an unreadable verdict or a block without a reason count 
   assert.deepEqual(await classifyCall(answering(new Error('rate limited')), INPUT), blockedAnyway);
   assert.deepEqual(await classifyCall(answering('Sure!'), INPUT), blockedAnyway);
   assert.deepEqual(await classifyCall(answering('{"allow":false,"reason":""}'), INPUT), blockedAnyway);
+});
+
+// From #709: a reasoning model counts its thinking inside the token limit, so a limit sized for the verdict alone
+// ended every answer at `length` with no text, and the call the visitor asked for was blocked.
+test('a reasoning model that thinks before its verdict still gives one', async () => {
+  const thinking = 500;
+  const session: ProviderSession = {
+    providerId: 'test', model: 'test',
+    chat: async (request) => {
+      const limit = request.options?.maxTokens;
+      return limit !== undefined && limit <= thinking
+        ? { message: { role: 'assistant', content: '' }, finishReason: 'length', model: 'test' }
+        : { message: { role: 'assistant', content: '{"allow":true,"reason":"The visitor asked."}' },
+          finishReason: 'stop', model: 'test' };
+    },
+  };
+  assert.deepEqual(await classifyCall(session, INPUT), { allow: true, reason: 'The visitor asked.' });
 });
 
 test('a Stop while the classifier answers ends the conversation', async () => {

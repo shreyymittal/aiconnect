@@ -175,6 +175,44 @@ test('a request for logprobs gets a 400 from the OpenAI and Google SDKs, and the
   assert.equal(wallet.requests.length, 0);
 });
 
+test('a tool choice whose type, mode or allowed tool is not a text gets a 400 that names the field', async () => {
+  const wallet = scriptedWallet();
+  const openai = new OpenAI({ apiKey: 'aiwallet', fetch: wallet.fetch, maxRetries: 0 });
+  const parameters = { type: 'object' as const, properties: {} };
+  const chat = (choice: unknown) => openai.chat.completions.create({
+    model: 'x', messages: [{ role: 'user', content: 'Hi' }],
+    tools: [{ type: 'function', function: { name: 'look', parameters } }],
+    tool_choice: choice as OpenAI.Chat.ChatCompletionToolChoiceOption,
+  });
+  const responses = (choice: unknown) => openai.responses.create({
+    model: 'x', input: 'Hi', tools: [{ type: 'function', name: 'look', parameters, strict: false }],
+    tool_choice: choice as OpenAI.Responses.ResponseCreateParams['tool_choice'],
+  });
+  const chatAllowed = (mode: unknown, tool: unknown) => chat({
+    type: 'allowed_tools', allowed_tools: { mode, tools: [tool] },
+  });
+  const responsesAllowed = (mode: unknown, tool: unknown) => responses({ type: 'allowed_tools', mode, tools: [tool] });
+  // A value with no toString threw a TypeError where a refusal quoted it, a 500 the SDK sent three times.
+  for (const value of [{ toString: null }, 7, ['look']]) {
+    const cases: [() => Promise<unknown>, string][] = [
+      [() => chat({ type: value }), 'tool_choice.type'],
+      [() => chatAllowed(value, { type: 'function', function: { name: 'look' } }), 'allowed_tools.mode'],
+      [() => chatAllowed('auto', { type: value, function: { name: 'look' } }), 'allowed_tools.tools.type'],
+      [() => chatAllowed('auto', { type: 'function', function: { name: value } }), 'allowed_tools.tools.function.name'],
+      [() => responses({ type: value, name: 'look' }), 'tool_choice.type'],
+      [() => responsesAllowed(value, { type: 'function', name: 'look' }), 'tool_choice.mode'],
+      [() => responsesAllowed('auto', { type: value, name: 'look' }), 'tool_choice.tools.type'],
+      [() => responsesAllowed('auto', { type: 'function', name: value }), 'tool_choice.tools.name'],
+    ];
+    for (const [asked, field] of cases) {
+      const refused = `The field ${field} of the request is not a text`;
+      const named = (error: unknown) => error instanceof OpenAI.BadRequestError && error.message.includes(refused);
+      await assert.rejects(asked(), named, `${field} ${JSON.stringify(value)}`);
+    }
+  }
+  assert.equal(wallet.requests.length, 0);
+});
+
 test('a field no reader lists gets a 400 naming it in each SDK, and a field a reader ignores gets none', async () => {
   const wallet = scriptedWallet(textReply('Chat'), textReply('Responses'), textReply('Messages'), textReply('Gemini'));
   const openai = new OpenAI({ apiKey: 'aiwallet', fetch: wallet.fetch, maxRetries: 0 });

@@ -149,7 +149,14 @@ export class LocalConnection {
     const landing = landingOf(address.href);
     if (landing) {
       this.sessions.adopt(landing, this.env.now());
-      address.replace(withoutFragment(address.href));
+      // Only this landing's fragment goes, so a fragment the site sets afterwards stays.
+      const drop = () => {
+        if (landingOf(address.href)?.session === landing.session) {
+          address.replace(withoutFragment(address.href));
+        }
+      };
+      drop();
+      address.again?.(drop);
     }
   }
 
@@ -222,6 +229,10 @@ function storageOf(page: Window | undefined, kind: 'sessionStorage' | 'localStor
   }
 }
 
+// How long, and at which step, the page drops a landing's fragment that a router wrote back.
+const LANDING_WATCH_MS = 10_000;
+const LANDING_WATCH_STEP_MS = 100;
+
 // The page's address, whose landing fragment goes without adding an entry to the tab's history.
 function addressOf(page: Window): PageAddress {
   return {
@@ -229,6 +240,16 @@ function addressOf(page: Window): PageAddress {
       return page.location.href;
     },
     replace: (address) => page.history.replaceState(page.history.state, '', address),
+    again: (task) => {
+      const until = Date.now() + LANDING_WATCH_MS;
+      const step = () => {
+        task();
+        if (Date.now() < until) {
+          page.setTimeout(step, LANDING_WATCH_STEP_MS);
+        }
+      };
+      page.setTimeout(step, 0);
+    },
   };
 }
 

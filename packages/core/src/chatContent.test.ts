@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  attachedText, decodeBase64Text, encodeBase64Text, fileText, inlineData, isTextFile, PDF_TYPE, textOf,
+  attachedText, decodeBase64Text, encodeBase64Text, fileText, inlineData, isTextFile, mediaTypeEssence, PDF_TYPE,
+  textOf,
 } from './chatContent.ts';
 
 test('encodes and decodes text in every script', () => {
@@ -56,4 +57,11 @@ test('a text file in a charset other than UTF-8 is no text file, where decoding 
     type: 'file', name: 'menu.txt', url: `data:text/plain; charset = iso-8859-1;base64,${latin1}`,
   }), null);
   assert.equal(isTextFile('text/plain; charset = utf-8'), true);
+});
+
+test('reads a media type\'s essence in lower case, without its parameters or spaces', () => {
+  assert.equal(mediaTypeEssence('Text/Plain; charset=UTF-8'), 'text/plain');
+  assert.equal(mediaTypeEssence(' image/PNG '), 'image/png');
+  assert.equal(mediaTypeEssence('application/pdf;x=1'), 'application/pdf');
+  assert.equal(mediaTypeEssence(''), '');
 });

@@ -95,7 +95,9 @@
   animation: aic-pop-in 240ms var(--aic-m-ease);
 }
 
-.aic-popup[dir='rtl'] {
+/* :where() keeps the weight of .aic-popup, so the phone rule below, which comes later, still covers the screen in
+   Hebrew and Arabic, and a site's rule of one class loaded after this stylesheet still wins over both. */
+.aic-popup:where([dir='rtl']) {
   right: auto;
   left: 20px;
   transform-origin: bottom left;

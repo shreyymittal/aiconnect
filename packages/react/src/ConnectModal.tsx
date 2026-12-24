@@ -80,7 +80,10 @@ function WalletStep() {
     default:
       return (
         <Step live={false} title={words.connectTitle} text={words.connectText}>
-          <button type="button" className="aic-primary" onClick={connect}>{words.connectButton}</button>
+          <button type="button" className="aic-primary" onClick={connect}>
+            <ProviderMarks />
+            {words.connectButton}
+          </button>
         </Step>
       );
   }

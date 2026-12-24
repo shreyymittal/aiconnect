@@ -3,7 +3,7 @@
 // and the size the page agrees to read; once read, the size the question's files take on the way to the
 // model, where an image counts as the page drew it again, often a tenth of the photo it came from.
 
-import { isTextFile, PDF_TYPE } from '../chatContent.ts';
+import { isTextFile, mediaTypeEssence, PDF_TYPE } from '../chatContent.ts';
 
 export interface AttachmentPolicy {
   // Images, on by default.
@@ -13,7 +13,9 @@ export interface AttachmentPolicy {
   // Dictation into the question field, on by default.
   voice?: boolean;
   // The media types the site accepts, narrower than the kinds above, such as `['image/png', 'image/jpeg']`.
-  // A type ending in `/*` accepts its whole family.
+  // A type ending in `/*` accepts its whole family. An entry and a file's type are compared on their type and
+  // subtype in lower case, without their parameters, so `text/plain` takes a file typed `text/plain;charset=utf-8`.
+  // The kind check refuses a text file in a charset other than UTF-8 before it reads this list.
   accept?: string[];
   // The size the files of one question take together on the way to the model, in bytes.
   maxBytes?: number;
@@ -79,10 +81,11 @@ export function mediaTypeOf({ name, type }: Pick<FileFacts, 'name' | 'type'>): s
 }
 
 function kindOf(mediaType: string): AttachmentKind | null {
-  if (mediaType.startsWith('image/')) {
+  const essence = mediaTypeEssence(mediaType);
+  if (essence.startsWith('image/')) {
     return 'image';
   }
-  if (mediaType === PDF_TYPE) {
+  if (essence === PDF_TYPE) {
     return 'pdf';
   }
   return isTextFile(mediaType) ? 'text' : null;
@@ -92,11 +95,17 @@ function allowedKind(kind: AttachmentKind, policy: AttachmentPolicy): boolean {
   return kind === 'image' ? policy.images !== false : policy.files !== false;
 }
 
+// Whether the site's list takes the file's type. A charset says how a file's text is written, and the kind
+// check already read it, so both sides compare their essence.
 function acceptedType(mediaType: string, accept: string[] | undefined): boolean {
   if (!accept?.length) {
     return true;
   }
-  return accept.some((type) => (type.endsWith('/*') ? mediaType.startsWith(type.slice(0, -1)) : type === mediaType));
+  const essence = mediaTypeEssence(mediaType);
+  return accept.some((entry) => {
+    const type = mediaTypeEssence(entry);
+    return type.endsWith('/*') ? essence.startsWith(type.slice(0, -1)) : type === essence;
+  });
 }
 
 // Whether the policy takes any attachment at all, for the interface to show its attach button.

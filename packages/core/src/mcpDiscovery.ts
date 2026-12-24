@@ -14,6 +14,7 @@
 // is. A card's fields are the site's own word, read only to offer the server and to reach it: the tools and
 // what they do come from the server itself once connected.
 
+import { parsedAddress } from './address.ts';
 import type { McpFetch } from './mcpToolSource.ts';
 
 export const MCP_LINK_REL = 'mcp';
@@ -82,7 +83,7 @@ function usableEndpoint(remote: unknown, pageScheme: string): string | null {
   if (headers.some(requiresHeader)) {
     return null;
   }
-  const url = URL.parse(remote.url);
+  const url = parsedAddress(remote.url);
   const schemes = pageScheme === 'http:' ? ['https:', 'http:'] : ['https:'];
   return url && schemes.includes(url.protocol) ? url.href : null;
 }
@@ -95,7 +96,7 @@ export function serverOfCard(card: unknown, pageOrigin: string): ServerOfCard | 
   if (!isRecord(card) || !isText(card.name) || !isText(card.description) || !Array.isArray(card.remotes)) {
     return null;
   }
-  const pageScheme = URL.parse(pageOrigin)?.protocol ?? 'https:';
+  const pageScheme = parsedAddress(pageOrigin)?.protocol ?? 'https:';
   const endpoint = card.remotes.map((remote) => usableEndpoint(remote, pageScheme)).find(Boolean);
   if (!endpoint) {
     return null;
@@ -180,7 +181,7 @@ async function readDocument(url: string, accept: string, { fetch, signal }: McpD
 async function serverAt(
   url: string, base: string, found: DiscoveredMcpServer['found'], options: McpDiscoveryOptions,
 ): Promise<DiscoveredMcpServer | null> {
-  const address = URL.parse(url, base);
+  const address = parsedAddress(url, base);
   if (!address || !['https:', 'http:'].includes(address.protocol)) {
     return null;
   }

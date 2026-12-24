@@ -247,9 +247,14 @@ test('get_post gives a long page in parts, each saying where the next one starts
   expect(first.content).toHaveLength(8000);
   expect(first.content).not.toContain('refund');
   expect(first.next_start).toBe(8000);
+  // The numbers and the note come before the text, and the note says in words that the text goes on.
+  expect(Object.keys(first).slice(-4)).toEqual(['length', 'next_start', 'note', 'content']);
+  expect(first.note).toBe(`This part holds characters 0 to 8000 of ${first.length}. The text goes on: call get_post `
+    + `with id ${page.id} and start 8000 to read the next part before you answer from this text.`);
   const last = JSON.parse(toolText(await read({ id: page.id, start: first.next_start })));
   expect(last.content).toMatch(/Cancel up to 48 hours before a class for a full refund\.$/);
   expect(last.next_start).toBeUndefined();
+  expect(last.note).toBeUndefined();
   expect(first.length).toBe(last.length);
   expect(first.content.length + last.content.length).toBe(first.length);
 
@@ -261,5 +266,32 @@ test('get_post gives a long page in parts, each saying where the next one starts
   const search = await client.callTool({ name: 'search_posts', arguments: { query: 'starter' } });
   const [starter] = JSON.parse(toolText(search));
   expect(Object.keys(JSON.parse(toolText(await read({ id: starter.id }))))).not.toContain('length');
+  expect(starter.passage).toBeUndefined();
+  await client.close();
+});
+
+// On 18 December 2026 a visitor's model searched "classes cancellation refund", which WordPress found nowhere since
+// no page holds all three words, and answered that the site has no refund policy. Another time it found the page,
+// read its first 8,000 characters and gave the same answer, the refund being in the part after.
+test('a search finds the pages with some of its words, and a long page\'s passage where they appear', async () => {
+  const client = await mcpClient();
+  const search = async (query: string) => JSON.parse(toolText(
+    await client.callTool({ name: 'search_posts', arguments: { query } }),
+  ));
+  const [page] = await search('classes cancellation refund');
+  expect(page.title).toBe('Class questions');
+  expect(page.passage).toBe('Can I get a refund? Cancel up to 48 hours before a class for a full refund.');
+
+  const read = JSON.parse(toolText(
+    await client.callTool({ name: 'get_post', arguments: { id: page.id, start: page.passage_start } }),
+  ));
+  // The refund's sentence ends the page, so the part read from the passage's start is the passage.
+  expect(read.content).toBe(page.passage);
+  expect(page.passage_start + page.passage.length).toBe(read.length);
+
+  // A word alone, or words no page holds, find as before.
+  expect((await search('refund'))[0].title).toBe('Class questions');
+  const none = await client.callTool({ name: 'search_posts', arguments: { query: 'croissant lamination' } });
+  expect(toolText(none)).toBe('No post or page matches "croissant lamination". Try other words.');
   await client.close();
 });

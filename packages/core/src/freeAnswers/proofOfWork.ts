@@ -23,15 +23,11 @@ const hex = (buffer: ArrayBuffer) => Array.from(new Uint8Array(buffer), (byte) =
   .join('');
 
 /**
- * The challenge with the number that solves it, or null when no number up to `maxNumber` does or the search was
- * stopped.
+ * The challenge with the number that solves it, or null when no number up to `maxNumber` does.
  */
-export async function solveProof(challenge: ProofChallenge, signal?: AbortSignal): Promise<ProofSolution | null> {
+export async function solveProof(challenge: ProofChallenge): Promise<ProofSolution | null> {
   const encoder = new TextEncoder();
   for (let start = 0; start <= challenge.maxNumber; start += BATCH) {
-    if (signal?.aborted) {
-      return null;
-    }
     const count = Math.min(BATCH, challenge.maxNumber - start + 1);
     const numbers = Array.from({ length: count }, (_, index) => start + index);
     const hashes = await Promise.all(numbers.map((number) => crypto.subtle.digest('SHA-256',

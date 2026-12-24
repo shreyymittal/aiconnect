@@ -1,6 +1,7 @@
 // Whether an Escape belongs to a layer other than the module. One press closes one layer: the layer that answers
 // the key cancels it, as the lightbox and the dictation bar do, and a site's <dialog> opened with showModal() or its
-// open popover takes the key the browser sends inside it. A module that holds the browser's close watcher gets this
+// open popover takes the key the browser sends inside it. A manual popover, such as a cookie banner, does not close
+// on Escape, so it leaves the key to the module. A module that holds the browser's close watcher gets this
 // order from the browser (closeRequest.ts). The panel and the popup beside the page on a computer hold none, nor does
 // any module in a browser without CloseWatcher, such as Safari: they answer Escape with a keydown listener on the
 // document, which reads here whether another layer took the press.
@@ -18,6 +19,7 @@ export interface EscapePress {
 // The part of a node the check reads, so the tests play the page with plain objects.
 interface MatchingNode {
   matches?: (selectors: string) => boolean;
+  popover?: string | null;
 }
 
 /**
@@ -35,6 +37,9 @@ export function escapeOwnedElsewhere(press: EscapePress, layer: Pick<Node, 'cont
   // Called on the event itself: composedPath() read off the event loses its `this` and throws. The path crosses
   // shadow roots, so it also finds a dialog a site's component holds in its own, where the event's target at the
   // document is the component's host element.
-  const owner = press.composedPath().find((node) => (node as MatchingNode).matches?.(TOP_LAYER));
+  const owner = press.composedPath().find((node) => {
+    const element = node as MatchingNode;
+    return element.matches?.(TOP_LAYER) && element.popover !== 'manual';
+  });
   return owner ? !layer?.contains(owner as Node) : false;
 }

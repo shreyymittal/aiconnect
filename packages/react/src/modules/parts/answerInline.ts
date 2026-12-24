@@ -2,20 +2,23 @@
 // starts. Models write light Markdown even when asked for plain text, so the module shows it as formatting. A mark
 // the stream has not closed yet stays plain text until its closing half arrives. An image is never drawn, since it
 // would load by itself: its description stays as text. A bare web address becomes a link labelled with its host
-// and path, and a link inside bold or italic text stays a link. A link's words show their bold, italic and code,
-// and a link or an address inside them stays text. An address in angle brackets is a link without its brackets,
-// and a `<br>` breaks the line. A backslash before punctuation shows the punctuation alone, and one that ends a
-// line is a line break once the next line joins its paragraph or list item (joinLine). The blocks these runs make
-// up are read in answerMarkdown.ts.
+// and path, its letters decoded and drawn left to right, and a link inside bold or italic text stays a link. A
+// link's words show their bold, italic and code, and a link or an address inside them stays text. An address in
+// angle brackets is a link without its brackets, and a `<br>` breaks the line. A backslash before punctuation shows
+// the punctuation alone, and one that ends a line is a line break once the next line joins its paragraph or list
+// item (joinLine). The blocks these runs make up are read in answerMarkdown.ts.
 
 import { leadsToSitePage } from '@tensorpass/aiconnect';
 
+// A text run marked `isolated` is drawn apart from the text around it, in the direction of its first letter: a path
+// segment of an address in another script. A link marked `address` is labelled with its own address and is drawn
+// left to right whatever the direction of the answer around it.
 export type InlineRun =
-  | { kind: 'text'; text: string }
+  | { kind: 'text'; text: string; isolated?: true }
   | { kind: 'strong'; runs: InlineRun[] }
   | { kind: 'em'; runs: InlineRun[] }
   | { kind: 'code'; text: string }
-  | { kind: 'link'; runs: InlineRun[]; href: string };
+  | { kind: 'link'; runs: InlineRun[]; href: string; address?: true };
 
 // A bare address ends before a space, a closing bracket, a quote or an asterisk, and never on the
 // punctuation that closes a sentence: the same address the answer guard reads (WEB_ADDRESS in core). Its
@@ -72,6 +75,9 @@ for (const mark of '\\*\x60![hHwW<') {
 const WEB_OR_MAIL = /^(https?:\/\/|mailto:)/i;
 const SCHEME = /^https?:\/\//i;
 const LABEL_LENGTH = 40;
+// What stands for the segments or the characters a shortened address label leaves out.
+const ELIDED = '…';
+const lengthOf = (text: string): number => [...text].length;
 const LINE_BREAK_RUN: InlineRun = { kind: 'text', text: '\n' };
 
 // Whether `href` stays on the page's own site, read as the conversation's guards read it.
@@ -84,11 +90,101 @@ function opensSafely(href: string): boolean {
   return WEB_OR_MAIL.test(href) || onSite(href);
 }
 
-// A bare address as a reader scans it: the host without www and the path, cut at LABEL_LENGTH.
-function addressLabel(href: string): string {
+// A run of percent escapes in an address's path, decoded as a whole since one letter takes up to four bytes.
+const ESCAPES = /(?:%[\da-f]{2})+/gi;
+// The characters a label shows decoded: letters and numbers of any script, and every combining mark that follows
+// one, since the shin of שַּׁבָּת carries three. The answer's own text draws any stack of marks the model writes, so a
+// cap on them would protect nothing. A space, a symbol such as U+2215 DIVISION SLASH, a control such as U+202E and
+// a mark after a slash keep their escapes.
+const READABLE = /^[\p{L}\p{N}]$/u;
+const MARK = /^\p{M}$/u;
+// Letters that draw nothing, such as U+3164 HANGUL FILLER, keep their escapes too, so no invisible letter hides in
+// a label.
+const IGNORABLE = /^\p{Default_Ignorable_Code_Point}$/u;
+// Inside the link's left to right direction a label of printable ASCII draws in the order it is written, so only a
+// label with another character has segments drawn apart.
+const ASCII = /^[\x20-\x7e]*$/;
+const SEGMENT = /[^/]+/g;
+const UTF8 = new TextEncoder();
+
+// A run of escapes with each character the label may show decoded, and the escapes of every other character kept
+// as the address writes them. `previous` is the path's character before the run, so a mark escaped after a plain
+// `e` shows on it. Escapes that do not decode as UTF-8 stay as they are.
+function decodedEscapes(escapes: string, previous: string): string {
+  let characters: string[];
+  try {
+    characters = [...decodeURIComponent(escapes)];
+  } catch {
+    return escapes;
+  }
+  let afterShown = READABLE.test(previous);
+  let at = 0;
+  return characters.map((character) => {
+    const shown = !IGNORABLE.test(character) && (MARK.test(character) ? afterShown : READABLE.test(character));
+    const written = escapes.slice(at, at + 3 * UTF8.encode(character).length);
+    at += written.length;
+    afterShown = shown;
+    return shown ? character : written;
+  }).join('');
+}
+
+// An address's path as the URL parser writes it, every character outside ASCII as escapes, with the letters and
+// numbers decoded for the label.
+function readablePath(path: string): string {
+  return path.replace(ESCAPES, (escapes, at: number) => decodedEscapes(escapes, at > 0 ? path[at - 1] : ''));
+}
+
+// The runs of a label that holds a character outside ASCII: each segment holding one is drawn apart, since the
+// link's single direction would draw `shop.example/عروض/2024/12` with its numbers before the Arabic word. The … of a
+// shortened label draws in the link's direction with the slashes around it.
+function segmentRuns(label: string): InlineRun[] {
+  const runs: InlineRun[] = [];
+  let cursor = 0;
+  for (const { 0: segment, index } of label.matchAll(SEGMENT)) {
+    if (!ASCII.test(segment) && segment !== ELIDED) {
+      if (index > cursor) {
+        runs.push({ kind: 'text', text: label.slice(cursor, index) });
+      }
+      runs.push({ kind: 'text', text: segment, isolated: true });
+      cursor = index + segment.length;
+    }
+  }
+  return cursor < label.length ? [...runs, { kind: 'text', text: label.slice(cursor) }] : runs;
+}
+
+// A label longer than LABEL_LENGTH characters keeps its host and its last segment, which names the page, and the
+// segments after the host that fit, with … in place of the others: `tensorpass.app/docs/modules/web-components`
+// reads `tensorpass.app/docs/…/web-components`. Cutting at the limit wrote `tensorpass.app/docs/modules/web-compone…`,
+// with the sentence's full stop after it. A label whose host and last segment alone pass the limit is cut at its
+// end, between whole characters.
+function shortened(host: string, path: string): string {
+  const whole = `${host}${path}`;
+  if (lengthOf(whole) <= LABEL_LENGTH) {
+    return whole;
+  }
+  const segments = path.split('/').filter(Boolean);
+  const end = `/${ELIDED}/${segments.at(-1)}`;
+  if (segments.length > 1 && lengthOf(`${host}${end}`) <= LABEL_LENGTH) {
+    let kept = host;
+    for (const segment of segments.slice(0, -1)) {
+      if (lengthOf(`${kept}/${segment}${end}`) > LABEL_LENGTH) {
+        break;
+      }
+      kept = `${kept}/${segment}`;
+    }
+    return `${kept}${end}`;
+  }
+  return `${[...whole].slice(0, LABEL_LENGTH - 1).join('')}${ELIDED}`;
+}
+
+// A bare address as a reader scans it: the host without www, as the URL parser writes it, and the path with its
+// letters decoded, shortened past LABEL_LENGTH characters.
+function addressLabel(href: string): InlineRun[] {
   const url = new URL(href);
-  const label = `${url.host.replace(/^www\./i, '')}${url.pathname.replace(/\/$/, '')}`;
-  return label.length > LABEL_LENGTH ? `${label.slice(0, LABEL_LENGTH - 1)}…` : label;
+  const host = url.host.replace(/^www\./i, '');
+  const path = readablePath(url.pathname).replace(/\/$/, '');
+  const label = shortened(host, path);
+  return ASCII.test(`${host}${path}`) ? [{ kind: 'text', text: label }] : segmentRuns(label);
 }
 
 // A CommonMark autolink to the web or to mail, as in `<https://example.com/menu>`: its whole address is the one the
@@ -107,15 +203,16 @@ function autolinkRun(address: string): InlineRun | null {
     return null;
   }
   if (SCHEME.test(address)) {
-    return { kind: 'link', runs: [{ kind: 'text', text: addressLabel(address) }], href: address };
+    return { kind: 'link', runs: addressLabel(address), href: address, address: true };
   }
-  return { kind: 'link', runs: [{ kind: 'text', text: address.replace(/^mailto:/i, '') }], href: address };
+  const label: InlineRun = { kind: 'text', text: address.replace(/^mailto:/i, '') };
+  return { kind: 'link', runs: [label], href: address, address: true };
 }
 
 function addressRun(address: string): InlineRun {
   const href = SCHEME.test(address) ? address : `https://${address}`;
   return URL.canParse(href)
-    ? { kind: 'link', runs: [{ kind: 'text', text: addressLabel(href) }], href }
+    ? { kind: 'link', runs: addressLabel(href), href, address: true }
     : { kind: 'text', text: address };
 }
 
@@ -130,6 +227,7 @@ interface LineReading {
   linkTails: Map<number, RegExpExecArray | null>;
   imageTails: Map<number, RegExpExecArray | null>;
   code?: CodeSearch;
+  boldReading?: string;
 }
 
 // What the code spans of a line learnt of its backtick runs, so each stretch of the line is searched once. A span
@@ -281,19 +379,89 @@ function codeText(code: string): string {
   return code.startsWith(' ') && code.endsWith(' ') && /[^ ]/.test(code) ? code.slice(1, -1) : code;
 }
 
+// The line as bold and italic words are read: each asterisk and backslash inside a closed code span becomes a
+// letter, since a code span is read before them, as in CommonMark. An asterisk in `*.ts` or `SELECT *` then
+// neither closes the bold words around the span nor opens italic ones. The spans are the ones `codeAt` reads:
+// a run of backticks that no backslash escapes, closed by the next run of the same length on the line. Each
+// length's runs are searched once, from where the last search of that length stopped, so a line is read once.
+function boldReading(reading: LineReading): string {
+  if (reading.boldReading !== undefined) {
+    return reading.boldReading;
+  }
+  const { text } = reading;
+  if (!text.includes('\x60')) {
+    reading.boldReading = text;
+    return text;
+  }
+  const runs = new Map<number, number[]>();
+  for (let at = 0; at < text.length;) {
+    const end = runEnd(text, at);
+    if (end > at) {
+      const starts = runs.get(end - at) ?? [];
+      starts.push(at);
+      runs.set(end - at, starts);
+      at = end;
+    } else {
+      at += 1;
+    }
+  }
+  const searched = new Map<number, number>();
+  const chars = text.split('');
+  let lineEnd = -1;
+  for (let at = 0; at < text.length;) {
+    if (text[at] === '\\') {
+      at += 2;
+      continue;
+    }
+    const end = runEnd(text, at);
+    if (end === at) {
+      at += 1;
+      continue;
+    }
+    const starts = runs.get(end - at) ?? [];
+    let next = searched.get(end - at) ?? 0;
+    while (next < starts.length && starts[next] < end) {
+      next += 1;
+    }
+    searched.set(end - at, next);
+    const close = starts[next];
+    if (lineEnd < end) {
+      const lineBreak = text.indexOf('\n', end);
+      lineEnd = lineBreak === -1 ? text.length : lineBreak;
+    }
+    if (close === undefined || close > lineEnd) {
+      at = end;
+      continue;
+    }
+    for (let inside = end; inside < close; inside += 1) {
+      if (chars[inside] === '*' || chars[inside] === '\\') {
+        chars[inside] = 'x';
+      }
+    }
+    at = close + end - at;
+  }
+  reading.boldReading = chars.join('');
+  return reading.boldReading;
+}
+
 // Bold, code or italic from the `*` or backtick at `at`. Bold and italic words are read with the line's
-// `inLink`, so bold words inside a link's words hold no link either.
+// `inLink`, so bold words inside a link's words hold no link either. Where they end is read on `boldReading`,
+// and their words are taken from the line itself.
 function delimitedAt(reading: LineReading, at: number): Mark | null {
   const { text, inLink } = reading;
   if (text[at] === '\x60') {
     return codeAt(reading, at);
   }
-  const strong = matchAt(STRONG, text, at);
+  const words = boldReading(reading);
+  const strong = matchAt(STRONG, words, at);
   if (strong) {
-    return { end: at + strong[0].length, run: { kind: 'strong', runs: readRuns(strong[1], inLink) } };
+    const end = at + strong[0].length;
+    return { end, run: { kind: 'strong', runs: readRuns(text.slice(at + 2, end - 2), inLink) } };
   }
-  const em = matchAt(EM, text, at);
-  return em ? { end: at + em[0].length, run: { kind: 'em', runs: readRuns(em[1], inLink) } } : null;
+  const em = matchAt(EM, words, at);
+  return em
+    ? { end: at + em[0].length, run: { kind: 'em', runs: readRuns(text.slice(at + 1, at + 1 + em[1].length), inLink) } }
+    : null;
 }
 
 // A line break or an autolink from the `<` at `at`. A link's words hold a line break and no autolink.

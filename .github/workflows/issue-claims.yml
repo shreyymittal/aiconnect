@@ -1,0 +1,45 @@
+# The claim of an issue and the rule against duplicate pull requests of CONTRIBUTING.md, section "Pick an issue"
+# (.github/scripts/issueClaims.mjs). A comment /claim on an issue assigns it to its author for 7 days, two issues per
+# person at most, unless an open pull request already answers it or someone else holds it; /unclaim gives it back.
+# Every 30 minutes the run releases the claims whose 7 days ended without a pull request of their holder, and gives
+# the label duplicate and one comment to a new pull request that answers an issue an earlier open pull request of
+# someone else already answers, or an issue someone else holds.
+# The job checks out the default branch's .github/scripts alone and reads everything else from the API, so it never
+# runs a contributor's code. It listens to issue_comment and schedule, which run in the base repository with the
+# workflow file of the default branch, and needs no pull_request_target.
+name: Issue claims
+
+on:
+  issue_comment:
+    types: [created]
+  schedule:
+    - cron: '11,41 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  claims:
+    if: >-
+      github.event_name != 'issue_comment' ||
+      (!github.event.issue.pull_request && startsWith(github.event.comment.body, '/'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    concurrency:
+      group: issue-claims-${{ github.event.issue.number || 'sweep' }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Answer the claim, or release the ended claims and mark the duplicate pull requests
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: node .github/scripts/issueClaimsRun.mjs

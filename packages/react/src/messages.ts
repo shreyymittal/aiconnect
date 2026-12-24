@@ -8,7 +8,7 @@ import { failureText, walletNameOf } from './failures/failureMessages.ts';
 import type { FailureContext } from './failures/failureMessages.ts';
 import type { PickerMessages, RefusalStep } from './pickerMessages.ts';
 
-export { builtInFailureMessages, failureText } from './failures/failureMessages.ts';
+export { builtInFailureMessages, failureCopyOf, failureText } from './failures/failureMessages.ts';
 export type { FailureContext, FailureMessages } from './failures/failureMessages.ts';
 export { builtInModuleMessages } from './moduleMessages.ts';
 export type { ModuleMessages } from './moduleMessages.ts';

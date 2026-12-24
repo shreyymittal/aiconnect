@@ -1,9 +1,10 @@
 // The conversation loop and the calls an earlier run left without a result (toolLoop.ts, toolLoopCalls.ts): the loop
 // passes the model's call id on every call; a conversation whose last answer holds calls with no result asks the
 // source's `resume` for each; a call the source holds passes the approval gate, as any call does, and gets its result
-// from the source, running no tool, and a declined one has its task cancelled; a call the source holds nothing for,
-// and every call of a source without `resume`, gets the interrupted result with no card and no run; a run stopped
-// before it began asks the source for nothing.
+// from the source, running no tool, and a declined one has its task cancelled; a resumed call follows the visitor's
+// Stop in a browser without `AbortSignal.any`, such as Safari 17.0 to 17.3; a call the source holds nothing for, and
+// every call of a source without `resume`, gets the interrupted result with no card and no run; a run stopped before
+// it began asks the source for nothing.
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -102,6 +103,22 @@ test('a resumed call the visitor declines has its task cancelled with a Stop and
   const reason: unknown = resumed[0][2].signal?.reason;
   assert.equal(reason instanceof DOMException && reason.name, 'AbortError');
   assert.doesNotMatch(toolResults(requests[0])[0], /Order 7 placed/);
+});
+
+// The chat always passes the visitor's signal (react chatRun.ts), so a page reloaded while a call still waits joins
+// it with the decline here; the other tests pass no signal and never reach that join.
+test('a call left without a result resumes, and follows the visitor\'s Stop, without AbortSignal.any', async (t) => {
+  const native = Object.getOwnPropertyDescriptor(AbortSignal, 'any')!;
+  Reflect.deleteProperty(AbortSignal, 'any');
+  t.after(() => Object.defineProperty(AbortSignal, 'any', native));
+  const { tools, resumed } = shop(['c1']);
+  const { approval } = cards('approve');
+  const { session } = sessionAnswering({ role: 'assistant', content: 'Order 7 is placed.' });
+  const stop = new AbortController();
+  const added = await runConversation({ session, tools, approval, messages: left, signal: stop.signal });
+  assert.deepEqual(added.map(({ role }) => role), ['tool', 'assistant']);
+  stop.abort('Stop');
+  assert.equal(resumed[0][2].signal?.reason, 'Stop');
 });
 
 test('a call the source holds nothing for gets the interrupted result, with no card and no run', async () => {

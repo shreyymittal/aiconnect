@@ -8,12 +8,17 @@
 // (`x-tensorpass-free-left`) and the refusal that ends them. Both are kept in the site's storage until the gateway's
 // `retry-after`, so a page opened later shows the invitation to sign in at once instead of asking again.
 //
+// A count of 0 ends the free answers for new questions. The question in progress keeps its pass for its remaining
+// steps, which are the calls that carry the results of its tools, so the step that writes its answer still goes out.
+// On tensorpass.app a question takes a docs search, a page read and the answer, 3 model calls or more (#870).
+//
 // A browser a program drives gets no free answer (automation.ts), and neither does a page without Web Crypto or a
 // question sent before any key, paste, tap or click of a person on the page.
 
 import type { WalletFailureCode } from '../failures.ts';
 import { refusalCodeOf } from '../failures.ts';
 import type { ProviderSession } from '../types.ts';
+import { untilStopped } from '../untilStopped.ts';
 import type { HttpFetch } from '../webAccounts/openAiCompatibleSession.ts';
 import { webSession } from '../webAccounts/openAiCompatibleSession.ts';
 import type { KeyValueStorage } from '../webAccounts/webAccountStore.ts';
@@ -31,8 +36,17 @@ const MODEL = 'free';
 const PASS_MARGIN_MS = 30_000;
 // How long the page keeps a refusal the gateway sent without `retry-after`.
 const REFUSAL_KEPT_MS = 60 * 60_000;
-// The refusals that end the free answers on this page, which the chat follows with the invitation to sign in.
-const ENDING = new Set<WalletFailureCode>(['free_used', 'free_busy', 'free_refused']);
+// How long the challenge and the pass may each take to answer, so that a request that hangs does not hold later ones.
+const PASS_REQUEST_MS = 30_000;
+// The gateway's refusal of a visitor whose free answers are used.
+const FREE_USED = { status: 429, code: 'plan_free_used' };
+// The refusals that end the free answers on this page, which the chat follows with the invitation to sign in. Each
+// keeps the gateway's status and code, which the page gives itself to a question asked once they ended.
+const ENDING = new Map<WalletFailureCode, { status: number; code: string }>([
+  ['free_used', FREE_USED],
+  ['free_busy', { status: 429, code: 'plan_free_busy' }],
+  ['free_refused', { status: 403, code: 'plan_free_refused' }],
+]);
 
 /** What the connection state says of the free answers while no wallet or account answers the page. */
 export type FreeAnswersState =
@@ -88,6 +102,21 @@ async function codeOf(response: Response): Promise<string | undefined> {
   }
 }
 
+// Whether a chat call carries the results of the tools its question asked for, which makes it a step of the question
+// in progress: its last message is a tool result. With the gateway's part of #870, TensorPass counts a free answer at
+// the first call of a question and none for these calls.
+function continuesQuestion(body: RequestInit['body']): boolean {
+  if (typeof body !== 'string') {
+    return false;
+  }
+  try {
+    const { messages } = JSON.parse(body) as { messages?: unknown };
+    return Array.isArray(messages) && (messages.at(-1) as { role?: unknown } | undefined)?.role === 'tool';
+  } catch {
+    return false;
+  }
+}
+
 export class FreeAnswers {
   private readonly gateway: string;
   private readonly siteKey: string;
@@ -138,10 +167,14 @@ export class FreeAnswers {
   }
 
   // One answer: the pass, renewed once when the gateway no longer takes it, the fingerprint, and the count read back.
+  // Once the free answers ended, only the remaining steps of the question in progress go out (lastStep).
   private async chat(input: string, init: RequestInit): Promise<Response> {
     if (!handSeenOnPage()) {
       this.end('free_refused', null);
       return refusal(403, 'plan_free_refused', 'No person typed or clicked on this page');
+    }
+    if (this.ended) {
+      return this.lastStep(input, init);
     }
     let response = await this.withPass(input, init);
     if (response.status === 401) {
@@ -153,11 +186,38 @@ export class FreeAnswers {
     return response;
   }
 
+  // A call made once the free answers ended. A step of the question in progress goes out with the pass the page
+  // holds. A new question, or a step whose pass is gone, gets the refusal that ended them, and the page asks the
+  // gateway for no new pass, which the gateway refuses to a visitor whose answers are used.
+  private async lastStep(input: string, init: RequestInit): Promise<Response> {
+    if (!this.pass || !continuesQuestion(init.body)) {
+      return this.endedRefusal();
+    }
+    const response = await this.sendWith(this.pass, input, init);
+    if (response.status === 401) {
+      await response.body?.cancel().catch(() => undefined);
+      this.pass = null;
+      return this.endedRefusal();
+    }
+    await this.follow(response);
+    return response;
+  }
+
+  private endedRefusal(): Response {
+    const { status, code } = (this.ended && ENDING.get(this.ended)) || FREE_USED;
+    return refusal(status, code, 'The free answers on this page ended');
+  }
+
   private async withPass(input: string, init: RequestInit): Promise<Response> {
     const pass = await this.passFor(init.signal ?? undefined);
     if (pass instanceof Response) {
-      return pass;
+      // Questions asked at once share this refusal, and a body is read once, so each one gets its own copy.
+      return pass.clone();
     }
+    return this.sendWith(pass, input, init);
+  }
+
+  private async sendWith(pass: Pass, input: string, init: RequestInit): Promise<Response> {
     const headers = new Headers(init.headers);
     headers.set('Authorization', `Bearer ${pass.token}`);
     headers.set(FINGERPRINT_HEADER, await visitorFingerprint());
@@ -169,25 +229,26 @@ export class FreeAnswers {
     if (this.pass && this.pass.expiresAt - PASS_MARGIN_MS > this.now()) {
       return this.pass;
     }
-    this.passing ??= this.newPass(signal).finally(() => {
+    // The pass belongs to the page: a question the visitor stops ends its own wait, and the pass serves the next one.
+    this.passing ??= this.newPass().finally(() => {
       this.passing = null;
     });
-    return this.passing;
+    return untilStopped(this.passing, signal);
   }
 
-  private async newPass(signal?: AbortSignal): Promise<Response | Pass> {
+  private async newPass(): Promise<Response | Pass> {
     const fp = await visitorFingerprint();
-    const asked = await this.post('/_plan/free/challenge', { siteKey: this.siteKey, fp }, signal);
+    const asked = await this.post('/_plan/free/challenge', { siteKey: this.siteKey, fp });
     if (!asked.ok) {
       return asked;
     }
     const challenge = await asked.json() as ProofChallenge & { left?: number };
     this.count(challenge.left);
-    const solution = await solveProof(challenge, signal);
+    const solution = await solveProof(challenge);
     if (!solution) {
       return refusal(403, 'plan_free_refused', 'The proof of work found no solution');
     }
-    const passed = await this.post('/_plan/free/pass', { siteKey: this.siteKey, fp, solution }, signal);
+    const passed = await this.post('/_plan/free/pass', { siteKey: this.siteKey, fp, solution });
     if (!passed.ok) {
       return passed;
     }
@@ -197,9 +258,10 @@ export class FreeAnswers {
     return this.pass;
   }
 
-  private post(path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
+  private post(path: string, body: unknown): Promise<Response> {
     return this.send(`${this.gateway}${path}`, {
-      method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      method: 'POST', signal: AbortSignal.timeout(PASS_REQUEST_MS), headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
     });
   }
 
@@ -216,12 +278,15 @@ export class FreeAnswers {
     if (ENDING.has(code)) {
       const seconds = Number(response.headers.get('retry-after'));
       const until = this.now() + (Number.isFinite(seconds) && seconds > 0 ? seconds * 1_000 : REFUSAL_KEPT_MS);
+      // The gateway refused the visitor, so no step goes out with this pass again.
+      this.pass = null;
       this.end(code, until);
     }
   }
 
   // The count the gateway sent. None left ends the free answers at once, so the chat invites the visitor to sign in
   // under the last answer; the gateway gives the real end of the window on the next page that asks after the hour.
+  // The pass stays for the remaining steps of the question in progress (lastStep).
   private count(left: number | undefined): void {
     if (typeof left !== 'number' || left === this.left) {
       return;
@@ -237,7 +302,6 @@ export class FreeAnswers {
 
   // Ends the free answers until `until`, kept for the site's next pages, or for this page only when it is null.
   private end(code: WalletFailureCode, until: number | null): void {
-    this.pass = null;
     this.left = 0;
     this.ended = code;
     if (until !== null) {

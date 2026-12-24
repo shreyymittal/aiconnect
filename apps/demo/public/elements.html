@@ -3,8 +3,9 @@
   The bookshop as a plain HTML page, the way a WordPress page or any site without React adds AI
   Connect: one script tag defines <aiconnect-chat> and <aiconnect-search>, and each element reads
   the shop's tools from its MCP server at /api/mcp, and `credit` draws the TensorPass credit at its
-  foot. Every form is on this page. `?lang=fr` or `?lang=he` sets the language of every element, and
-  `?theme=dark` the dark theme.
+  foot. Every form is on this page. `?lang=` sets the language of every element, such as `?lang=fr`,
+  `?lang=he` or `?lang=ar-EG`. Hebrew and Arabic lay the page out right to left. `?theme=dark` sets the
+  dark theme.
 -->
 <html lang="en">
   <head>
@@ -110,7 +111,10 @@
       const locale = params.get('lang');
       if (locale) {
         document.documentElement.lang = locale;
-        document.documentElement.dir = locale === 'he' ? 'rtl' : 'ltr';
+        // Hebrew and Arabic are the modules' two right to left languages. The elements read a tag with a region,
+        // such as ar-EG, as its language, so the page does too.
+        const language = locale.trim().split(/[-_]/, 1)[0].toLowerCase();
+        document.documentElement.dir = ['he', 'ar'].includes(language) ? 'rtl' : 'ltr';
         document.querySelectorAll('aiconnect-chat, aiconnect-search').forEach((element) => {
           element.setAttribute('locale', locale);
         });

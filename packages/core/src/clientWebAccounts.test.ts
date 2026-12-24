@@ -67,6 +67,15 @@ test('with neither the wallet nor a web account, a site key offers the free answ
     assert.deepEqual(client.webAccounts, ['tensorpass', 'openrouter']);
   });
 
+test('a site key with freeAnswers false offers TensorPass first and no free answers', async () => {
+  pageWithoutWallet(new Map());
+  const client = new AiConnect({ siteKey: 'tpk_site', freeAnswers: false });
+  const state = await settled(client);
+  assert.equal(state.status, 'noWallet');
+  assert.equal(state.status === 'noWallet' && state.free, undefined);
+  assert.deepEqual(client.webAccounts, ['tensorpass', 'openrouter']);
+});
+
 test('an expired window mark does not trap AiConnect on an unrelated ?code= URL', async () => {
   const stored = new Map<string, string>();
   pageWithoutWallet(stored);
@@ -79,7 +88,7 @@ test('an expired window mark does not trap AiConnect on an unrelated ?code= URL'
 
 // A wallet whose status check and approval each wait until the test answers them, as when the visitor clicks
 // Connect while the page still checks the wallet's status.
-function slowWallet() {
+function slowWallet(arrival: 'present' | 'announce' = 'present') {
   const answers: Partial<Record<'status' | 'connect' | 'link', (link: WalletLink) => void>> = {};
   const wallet: WalletProvider = {
     isAIWallet: true,
@@ -98,6 +107,9 @@ function slowWallet() {
     },
   };
   Object.defineProperty(globalThis, 'aiwallet', { value: wallet, configurable: true, writable: true });
+  if (arrival === 'announce') {
+    window.dispatchEvent(new CustomEvent('aiwallet:announce', { detail: wallet }));
+  }
   return answers;
 }
 
@@ -230,4 +242,76 @@ test('settledState waits when a sign in begins while readsSettled is still in fl
 
   client.cancelSignIn();
   assert.equal((await waiting).status, 'connected');
+});
+
+// The account menu offers Connect as soon as the page sees a wallet. A web account can be answering already,
+// so the state visible to the visitor need not be 'noWallet' when the wallet announces itself.
+const catalog = async () => Response.json({ data: { architecture: { input_modalities: ['text'] } } });
+
+async function signedInWithoutWallet() {
+  const stored = new Map([[WEB_ACCOUNT_KEY, JSON.stringify({ account: 'openrouter', key: 'fixture' })]]);
+  pageWithoutWallet(stored);
+  const client = new AiConnect();
+  assert.equal((await settled(client)).status, 'connected');
+  assert.equal(client.walletHost, null);
+  return client;
+}
+
+test('a wallet announced while a web account answers takes Connect and keeps the web account available', async (t) => {
+  t.mock.method(globalThis, 'fetch', catalog);
+  const client = await signedInWithoutWallet();
+  const answers = slowWallet('announce');
+  await tick();
+  assert.equal(client.walletHost, 'extension');
+  assert.ok(answers.status);
+  const connecting = client.connect();
+  await tick();
+  assert.ok(answers.connect);
+  answers.connect(APPROVED);
+  await connecting;
+  answers.status({ connected: false });
+  await tick();
+  const state = client.state;
+  assert.equal(state.status, 'connected');
+  assert.equal(state.providerName, 'Claude');
+  assert.equal(state.otherSource, 'openrouter');
+  client.answerWith('web');
+  const web = client.state;
+  assert.equal(web.status, 'connected');
+  assert.equal(web.account, 'openrouter');
+  assert.equal(web.otherSource, 'wallet');
+});
+
+test('signing out while a late wallet checks the site immediately stops showing the web account', async (t) => {
+  t.mock.method(globalThis, 'fetch', catalog);
+  const client = await signedInWithoutWallet();
+  const answers = slowWallet('announce');
+  await tick();
+  await client.signOut();
+  assert.equal(client.state.status, 'checking');
+  assert.ok(answers.status);
+  answers.status(APPROVED);
+  const state = await client.settledState();
+  assert.equal(state.status, 'connected');
+  assert.equal(state.providerName, 'Claude');
+  assert.equal(state.otherSource, undefined);
+});
+
+test('a wallet announced during a web sign in is available when the visitor cancels it', async () => {
+  pageWithoutWallet(new Map());
+  Object.assign(window, { open: () => ({ close: () => undefined, closed: false, location: { href: '' } }) });
+  const client = new AiConnect();
+  await client.settledState();
+  await client.signIn('openrouter');
+  const answers = slowWallet('announce');
+  await tick();
+  answers.status?.({ connected: false });
+  await tick();
+  const during = client.state.status;
+  client.cancelSignIn();
+  assert.equal(during, 'signingIn');
+  assert.equal(client.state.status, 'disconnected');
+  assert.ok(answers.link);
+  answers.link(APPROVED);
+  assert.equal((await client.settledState()).status, 'connected');
 });

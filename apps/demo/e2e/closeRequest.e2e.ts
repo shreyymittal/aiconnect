@@ -8,9 +8,10 @@
 // A site's own <dialog> opened over the module takes the first Escape alone. On a screen 820 pixels wide the
 // panel sits beside the page and holds no watcher, so Back stays the browser's, and a site's dialog over the panel
 // or the popup still takes the first Escape alone, as do a dialog inside a site component's shadow root and a site's
-// popover menu. While the visitor dictates on a phone, Back cancels the dictation first and the next Back closes the
-// module. A module that closes in any way while the visitor dictates releases the microphone. The dictation hears
-// Chromium's fake microphone and a played speech recognition.
+// popover menu. A site's manual popover, such as a cookie banner, does not close on Escape, so the first Escape
+// there closes the module. While the visitor dictates on a phone, Back cancels the dictation first and the next Back
+// closes the module. A module that closes in any way while the visitor dictates releases the microphone. The
+// dictation hears Chromium's fake microphone and a played speech recognition.
 
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
@@ -414,4 +415,33 @@ for (const { form, opener, layer } of FORMS.slice(0, 2)) {
       await expect(page.locator(layer)).toBeHidden();
     });
   }
+}
+
+// A site's cookie banner shown as a manual popover, with the focus on its button. Escape does not close a manual
+// popover, so the module takes the first Escape and the banner stays, as the watcher does on a phone.
+async function openSiteBanner(page: Page) {
+  await page.evaluate(() => {
+    const banner = document.createElement('div');
+    banner.id = 'site-banner';
+    banner.popover = 'manual';
+    banner.innerHTML = '<button>Accept cookies</button>';
+    document.body.append(banner);
+    banner.showPopover();
+    banner.querySelector('button')?.focus();
+  });
+  await expect(page.locator('#site-banner')).toBeVisible();
+}
+
+for (const { form, opener, layer } of FORMS.slice(0, 2)) {
+  test(`on a screen 820 pixels wide, Escape in a site's manual popover closes the ${form}`, async ({ page }) => {
+    await page.setViewportSize({ width: 820, height: 600 });
+    await page.goto(`/?module=${form}`);
+    await page.locator(opener).click();
+    await expect(page.locator(layer)).toBeVisible();
+    await openSiteBanner(page);
+
+    await page.keyboard.press('Escape');
+    await expect(page.locator(layer)).toBeHidden();
+    await expect(page.locator('#site-banner')).toBeVisible();
+  });
 }

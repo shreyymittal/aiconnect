@@ -12,7 +12,7 @@ export const runAnthropic: SdkRunner = async (run) => {
   const messages: Anthropic.MessageParam[] = [{ role: 'user', content: run.question }];
   for (let step = 0; step < MAX_STEPS; step += 1) {
     const stream = client.messages.stream(
-      { model: 'claude-sonnet-5-5', max_tokens: 2048, system: run.system, messages, tools },
+      { model: 'claude-sonnet-5-6', max_tokens: 2048, system: run.system, messages, tools },
       { signal: run.signal },
     );
     stream.on('text', (delta) => run.onText(delta));

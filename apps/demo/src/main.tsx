@@ -18,9 +18,12 @@ const siteKey = new URLSearchParams(window.location.search).get('siteKey')
 // The developer's payout address the TensorPass sign in and the gateway's calls carry: `devId` in the address.
 const devId = new URLSearchParams(window.location.search).get('devId') ?? undefined;
 
+// `freeAnswers=false` in the address turns TensorPass's free answers off, as an admin panel does.
+const freeAnswers = new URLSearchParams(window.location.search).get('freeAnswers') !== 'false';
+
 // The visitor's AI, through the AI Wallet extension, or an account signed in to on the page without it,
 // whose sign in comes back to the demo's return page.
-const client = new AiConnect({ siteKey: siteKey || undefined, devId, signInCallback: '/callback.html' });
+const client = new AiConnect({ siteKey: siteKey || undefined, devId, freeAnswers, signInCallback: '/callback.html' });
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

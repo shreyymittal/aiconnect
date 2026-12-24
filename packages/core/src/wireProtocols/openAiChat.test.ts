@@ -115,6 +115,22 @@ test('a tool message\'s text parts reach the model a part to a line, so `42` and
   });
 });
 
+test('null or omitted tool description and parameters default to empty string and empty schema', () => {
+  const tools = [
+    { type: 'function', function: { name: 'omitted' } },
+    { type: 'function', function: { name: 'null_desc', description: null } },
+    { type: 'function', function: { name: 'null_params', parameters: null } },
+    { type: 'function', function: { name: 'both_null', description: null, parameters: null } },
+  ];
+  const read = openAiChat.read({ messages: [{ role: 'user', content: 'Hi' }], tools }, URL_CHAT).request;
+  assert.deepEqual(read.tools, [
+    { name: 'omitted', description: '', inputSchema: { type: 'object', properties: {} } },
+    { name: 'null_desc', description: '', inputSchema: { type: 'object', properties: {} } },
+    { name: 'null_params', description: '', inputSchema: { type: 'object', properties: {} } },
+    { name: 'both_null', description: '', inputSchema: { type: 'object', properties: {} } },
+  ]);
+});
+
 test('a tool choice word OpenAI does not take is refused with a 400 that names it, where the wallet got it', () => {
   const read = (toolChoice: unknown) => openAiChat.read(
     { messages: [{ role: 'user', content: 'Find me a book' }], tools: TOOLS, tool_choice: toolChoice },

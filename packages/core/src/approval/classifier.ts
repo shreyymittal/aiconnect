@@ -11,6 +11,7 @@ import type {
 } from '../types.ts';
 import { untilStopped } from '../untilStopped.ts';
 import { CONFIRMED_ACTIONS } from './confirmedActions.ts';
+import { checkedReadOnly } from './readOnlyClaim.ts';
 
 export interface ClassifierInput {
   // The site's own instructions to the model, without the approval instructions the SDK adds.
@@ -39,9 +40,6 @@ const VERDICT_FORMAT: ResponseFormat = {
     additionalProperties: false,
   },
 };
-
-// Enough for a verdict and its one sentence reason.
-const VERDICT_MAX_TOKENS = 300;
 
 const CLASSIFIER_SYSTEM = [
   [
@@ -74,11 +72,13 @@ function callsBefore(messages: ChatMessage[], call: ToolCall): ToolCall[] {
   return [...answers.slice(0, latest).flat(), ...own.slice(0, own.findIndex((each) => each.id === call.id))];
 }
 
-// The visitor's messages and the earlier calls that were not read only, from the conversation the model reads.
+// classifierInput gathers the visitor's messages and the earlier calls that were not read only, from the conversation
+// the model reads. A tool counts as read only when the decision order lets it run with no card (checkedReadOnly), so
+// the earlier calls of a tool labelled read only whose own schema names aiconnect_changes_data stay in the input.
 export function classifierInput(
   messages: ChatMessage[], tools: ToolDefinition[], call: ToolCall, tool: ToolDefinition,
 ): ClassifierInput {
-  const readOnly = new Set(tools.filter((each) => each.annotations?.readOnlyHint === true).map((each) => each.name));
+  const readOnly = new Set(tools.filter(checkedReadOnly).map((each) => each.name));
   const system = messages.find((message) => message.role === 'system')?.content ?? '';
   const visitorMessages = messages.flatMap((message) => (
     message.role === 'user' && textOf(message.content).trim() ? [textOf(message.content)] : []
@@ -97,13 +97,16 @@ function inputText(input: ClassifierInput): string {
   return JSON.stringify(input, null, 2).replaceAll('<', '\\u003c');
 }
 
+// The request sets no token limit, as the conversation's own requests set none: a reasoning model counts its thinking
+// inside the limit, so a limit sized for the verdict ended its answer before the verdict (#709). The visitor sets the
+// thinking effort in AI Wallet, and the verdict format and its one sentence reason keep the answer itself short.
 export function classifierRequest(input: ClassifierInput, signal?: AbortSignal): ChatRequest {
   return {
     messages: [
       { role: 'system', content: CLASSIFIER_SYSTEM },
       { role: 'user', content: `<input>\n${inputText(input)}\n</input>` },
     ],
-    options: { responseFormat: VERDICT_FORMAT, maxTokens: VERDICT_MAX_TOKENS, temperature: 0 },
+    options: { responseFormat: VERDICT_FORMAT, temperature: 0 },
     signal,
   };
 }

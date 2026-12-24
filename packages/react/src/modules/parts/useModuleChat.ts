@@ -3,15 +3,16 @@
 // goes out at once to TensorPass's free answers while the visitor has some left. Otherwise that question opens the
 // connect window and stays on screen; it goes out on its own once the wallet connects the site or the
 // visitor signs in on the page, and stays with the connection step while a sign in waits. Signing out of a
-// web account starts the conversation again from the connection step. Another iPhone browser's hand over to
+// web account starts the conversation again from the connection step, and so does a module shown again after a sign
+// out or another sign in it missed while React kept it hidden. Another iPhone browser's hand over to
 // Safari carries that question, which comes back in Safari as a draft in the question box (useDraftText.ts). The
 // conversation is kept for the tab's visit under a key named after the module's form (savedConversation.ts).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { answeringState, WalletRequestError } from '@tensorpass/aiconnect';
+import { answeringState } from '@tensorpass/aiconnect';
 import type { ApprovalSetting, ConnectionState, GuardPolicy, ToolSource } from '@tensorpass/aiconnect';
 import { useAiConnect } from '../../AiConnectProvider.tsx';
-import { useChatKeptUnder } from '../../useAiChat.ts';
+import { useChatKeptUnder, useSignInEnd } from '../../useAiChat.ts';
 import { useConversationKey } from '../../useKeptConversation.ts';
 import type { ChatVariant } from '../../savedConversation.ts';
 import type { AskedQuestion, ChatTurn } from '../../useAiChat.ts';
@@ -30,9 +31,6 @@ export interface ModuleChatOptions {
 // The states in which the connection is still settling on its own, without the visitor.
 const SETTLING = new Set<ConnectionState['status']>(['checking', 'connecting']);
 
-// The status of a question whose site's tools could not be loaded.
-const TOOLS_FAILED_STATUS = 502;
-
 // The site's MCP tools, loaded and connected on the first question: a page whose visitor asks
 // nothing never downloads the MCP client and its schema library. The module also renders on the
 // server, where a relative address has no page to resolve against. A failed load is forgotten, so the
@@ -47,23 +45,9 @@ function mcpTools(url: string): ToolSource {
     return source;
   };
   return {
-    listTools: async (options) => {
-      try {
-        return await (await connected()).listTools(options);
-      } catch (error) {
-        throw toolsFailed(error);
-      }
-    },
+    listTools: async (options) => (await connected()).listTools(options),
     callTool: async (name, args, options) => (await connected()).callTool(name, args, options),
   };
-}
-
-// Tools that cannot be loaded stop the question with their code, which the module words for the visitor; their
-// own message stays for the site's developer. A tool that fails once called answers the model, which says so.
-function toolsFailed(error: unknown): WalletRequestError {
-  const message = error instanceof Error ? error.message : String(error);
-  return new WalletRequestError(`The site's MCP tools failed: ${message}`, TOOLS_FAILED_STATUS, undefined,
-    'site_tools_failed');
 }
 
 // The states in which asking a question asks the wallet to connect.
@@ -130,51 +114,77 @@ function useCarriedDraft(): string {
   return draft;
 }
 
-// Starts the conversation again when the web account that answered it signs out, by the visitor or because
-// its credential stopped opening the account: its answers and errors belong to that account.
-function useResetOnSignOut(reset: () => void) {
-  const { client } = useAiConnect();
-  const previous = useRef<ConnectionState>(client.state);
-  useEffect(() => client.subscribe((next) => {
-    const before = previous.current;
-    previous.current = next;
-    if (before.status === 'connected' && before.account && next.status !== 'connected') {
-      reset();
-    }
-  }), [client, reset]);
-}
-
 // The refusals that end TensorPass's free answers on the page (freeAnswers.ts of the core).
 const FREE_ENDED = new Set<string>(['free_used', 'free_busy', 'free_refused']);
 
-// A question the free answers refused before any text waits for the connection in place of its failed turn: the
-// connection step shows the invitation to sign in under it, and it goes out once the visitor signs in.
-function useFreeEnd(refusal: string | null, turns: ChatTurn[], dropFailedTurn: () => void,
-  ask: (question: string, attachments?: AskedQuestion['attachments']) => void) {
+/** Whether the answer failed because TensorPass's free answers ended, which the invitation to sign in says. */
+export const endedFree = (refusal: string | null): boolean => refusal !== null && FREE_ENDED.has(refusal);
+
+interface FreeEndChat {
+  refusal: string | null;
+  turns: ChatTurn[];
+  dropFailedTurn: () => void;
+}
+
+// A question the free answers refused waits for the visitor's AI. Refused before any text, it takes the place of
+// its failed turn: the connection step shows the invitation to sign in under it, and it goes out once the visitor
+// signs in. Refused once its tools ran, as when the gateway counted the step that asked for them, its turn keeps
+// their results, the invitation shows under it, and it continues once the wallet or an account answers the page,
+// as Try again would continue it. A free answer never continues it, so a refusal cannot repeat. A new question or a
+// new conversation drops that wait. Returns the function that drops it.
+function useFreeEnd({ refusal, turns, dropFailedTurn }: FreeEndChat,
+  ask: (question: string, attachments?: AskedQuestion['attachments']) => void, continueTurn: () => Promise<void>) {
+  const { client } = useAiConnect();
+  const waiting = useRef(false);
   useEffect(() => {
     const last = turns.at(-1);
-    if (refusal && FREE_ENDED.has(refusal) && last?.failed && !last.answer) {
+    if (!endedFree(refusal) || !last) {
+      return;
+    }
+    if (last.failed && !last.answer) {
       dropFailedTurn();
       ask(last.question, last.attachments);
+    } else if (!last.failed) {
+      waiting.current = true;
     }
   }, [refusal, turns, dropFailedTurn, ask]);
+  useEffect(() => client.subscribe((next) => {
+    if (waiting.current && next.status === 'connected') {
+      waiting.current = false;
+      void continueTurn();
+    }
+  }), [client, continueTurn]);
+  return useCallback(() => {
+    waiting.current = false;
+  }, []);
 }
 
 export function useModuleChat({ system, tools, mcp, guards, toolImages, approval, variant }: ModuleChatOptions) {
   const toolSource = useMemo(() => tools ?? (mcp ? mcpTools(mcp) : undefined), [tools, mcp]);
   const keptAs = useConversationKey(variant, system);
   const { chat, continueTurn } = useChatKeptUnder({ system, tools: toolSource, guards, toolImages, approval }, keptAs);
-  const { pendingQuestion, ask, forget } = usePendingQuestion(chat.send);
+  const { pendingQuestion, ask: askNow, forget } = usePendingQuestion(chat.send);
   const draft = useCarriedDraft();
   const { turns, reset: resetChat, dropFailedTurn } = chat;
+  const dropWait = useFreeEnd(chat, askNow, continueTurn);
+
+  const ask = useCallback((question: string, attachments?: AskedQuestion['attachments']) => {
+    dropWait();
+    askNow(question, attachments);
+  }, [dropWait, askNow]);
 
   const reset = useCallback(() => {
+    dropWait();
     resetChat();
     forget();
-  }, [resetChat, forget]);
-  useResetOnSignOut(reset);
-
-  useFreeEnd(chat.refusal, turns, dropFailedTurn, ask);
+  }, [dropWait, resetChat, forget]);
+  // The chat starts again as the sign in that answered it ends (useAiChat.ts), and the question it kept and the wait
+  // for a sign in go with it.
+  const signInEnded = useCallback(() => {
+    dropWait();
+    forget();
+  }, [dropWait, forget]);
+  useSignInEnd(signInEnded);
 
   // Try again. A turn that failed before any of its tools ran is asked again in its place through `ask`, which
   // connects the site first when the visitor's AI left the page; the chat continues a turn whose tools ran.

@@ -48,13 +48,22 @@ function isUtf8(label: string): boolean {
   }
 }
 
+// A media type's essence, as the WHATWG MIME Sniffing standard names its type and subtype: `text/plain` for
+// `Text/Plain; charset=UTF-8`. Type and subtype match in any case (RFC 9110, section 8.3.1), so the reading of a
+// data URL, the kind of an attached file and the types a site accepts all compare media types through this one
+// function.
+export function mediaTypeEssence(mediaType: string): string {
+  return mediaType.split(';')[0].trim().toLowerCase();
+}
+
 // A media type in lower case, without its parameters when its charset, if any, is UTF-8. A parameter
 // allows whitespace around its `=`, so `charset = iso-8859-1` declares its charset as `charset=iso-8859-1` does.
 function readableType(mediaType: string): string {
-  const [type, ...parameters] = mediaType.toLowerCase().split(';').map((part) => part.trim());
+  const parameters = mediaType.toLowerCase().split(';').slice(1).map((part) => part.trim());
   const charset = parameters.find((parameter) => /^charset\s*=/.test(parameter))
     ?.replace(/^charset\s*=\s*/, '');
-  return charset === undefined || isUtf8(charset.replaceAll('"', '')) ? type : mediaType.toLowerCase();
+  const utf8 = charset === undefined || isUtf8(charset.replaceAll('"', ''));
+  return utf8 ? mediaTypeEssence(mediaType) : mediaType.toLowerCase();
 }
 
 // The media type and data of a base64 `data:` URL, or null for any other URL.

@@ -33,6 +33,15 @@ export const builtInFailureMessages: Record<Locale, FailureMessages> = {
   zh: zhFailures,
 };
 
+// A site's own failure words laid over the built in words of the page's language, so a code its `codes` leave out
+// gets the built in line, where failureText would otherwise read an undefined line and throw. A site that wrote its
+// words for an earlier version lacks the codes added since, such as the free answers' of 0.1.25. The site's own
+// `local`, `web` and `generic` stay as it set them.
+export function failureCopyOf(locale: Locale, own: FailureMessages): FailureMessages {
+  const builtIn = builtInFailureMessages[locale];
+  return { ...builtIn, ...own, codes: { ...builtIn.codes, ...own.codes } };
+}
+
 // Who answered the request that failed: the wallet's host, or none for an account signed in on the page.
 export interface FailureContext {
   account: string;

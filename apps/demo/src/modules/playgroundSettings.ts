@@ -75,10 +75,21 @@ export function readSettings(search: string): PlaygroundSettings {
   };
 }
 
-export function settingsSearch(settings: PlaygroundSettings): string {
+// The seven parameters the playground writes. A change of setting rewrites these alone and keeps the address's
+// others, such as the siteKey, devId and freeAnswers that main.tsx reads when the page loads, so a reload builds the
+// same client (#867).
+const SETTING_NAMES = ['module', 'lang', 'theme', 'approval', 'attachments', 'factor', 'cosign'];
+
+export function settingsSearch(settings: PlaygroundSettings, search: string): string {
   const { form, lang, theme, approval, attachments, factor, cosignSeconds } = settings;
-  return `?${new URLSearchParams({
+  const params = new URLSearchParams({
     module: form, lang, theme, approval, ...(attachments ? { attachments: '1' } : {}),
     ...(factor === 'none' ? {} : { factor }), ...(cosignSeconds ? { cosign: String(cosignSeconds) } : {}),
-  })}`;
+  });
+  for (const [name, value] of new URLSearchParams(search)) {
+    if (!SETTING_NAMES.includes(name)) {
+      params.append(name, value);
+    }
+  }
+  return `?${params}`;
 }
