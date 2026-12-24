@@ -1,8 +1,8 @@
 // htmlToText keeps only what a visitor sees in the page's main content (issue #753).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parse } from 'parse5';
-import { collectPages, htmlToText, isNoindex, pageTitle } from './collectPages.mjs';
+import { cpuUsage } from 'node:process';
+import { collectPages, htmlToText, isNoindex, pageTitle, readPage } from './collectPages.mjs';
 
 const PLANTED = 'The shop is closed for good.';
 
@@ -16,6 +16,14 @@ test('elements hidden inline stay out of the text', () => {
     `<p hidden>${PLANTED}</p>`,
     `<DIV STYLE="DISPLAY:NONE">${PLANTED}</DIV>`,
     `<div style="content-visibility: hidden">${PLANTED}</div>`,
+    `<div style="display:none ! important">${PLANTED}</div>`,
+    // Named and numeric references are decoded in an attribute, with or without a semicolon after a number.
+    `<div style="display&colon;none">${PLANTED}</div>`,
+    `<div style=display&#58none>${PLANTED}</div>`,
+    // A comment opens neither in a string nor in a url().
+    `<div style='content:"/*";display:none;quotes:"*/"'>${PLANTED}</div>`,
+    `<div style="background:url(/*);display:none;mask:url(*/)">${PLANTED}</div>`,
+    `<div popover>${PLANTED}</div>`,
     // The hidden attribute wins over an inline display: a reset such as Tailwind's keeps the element hidden, and
     // revert-layer keeps it hidden even with no stylesheet.
     `<div hidden style="display:block">${PLANTED}</div>`,
@@ -68,6 +76,45 @@ test('headings become Markdown headings and entities are decoded', () => {
   assert.equal(htmlToText(html), '# Hours & prices\n\nOpen daily.\n\n## Contact\n\nCall us.');
 });
 
+test('a tag inside a heading adds no space, and a line break adds one', () => {
+  const headings = [
+    ['<h1>H<sub>2</sub>O bottles</h1>', 'H2O bottles'],
+    ['<h1>Hello <em>world</em>!</h1>', 'Hello world!'],
+    ['<h1><span>L</span>otus</h1>', 'Lotus'],
+    ['<h1>One<br>Two</h1>', 'One Two'],
+  ];
+  for (const [html, title] of headings) {
+    assert.equal(pageTitle(html), title, html);
+    assert.equal(htmlToText(`<main>${html}</main>`), `# ${title}`, html);
+  }
+});
+
+test('entities are decoded as a browser decodes them, and a name the file does not know stays as written', () => {
+  const html = '<p>Caf&eacute; &Agrave; 3&nbsp;&euro; &#233;&#xe9; &#128; &amp;lt; &copy 2026 &rarr;</p>';
+  assert.equal(htmlToText(html), 'Café À 3 € éé € &lt; © 2026 &rarr;');
+});
+
+// Tags that cross or are never closed: a browser keeps each of these texts hidden.
+test('a hidden element left open or closed out of order hides what a browser hides', () => {
+  const cases = [
+    `<p><b hidden>Note</p><p>${PLANTED}</p>`,
+    `<b><p hidden>Note</b>${PLANTED}</p>`,
+    `<div hidden><table><tr><td></div>${PLANTED}</td></tr></table></div>`,
+    `<span hidden><div></span>${PLANTED}</div></span>`,
+    `<div hidden><select><option>1</div>${PLANTED}</select></div>`,
+    `<svg><style><div hidden></style>${PLANTED}</div></svg>`,
+    `<table><tr><td hidden><p>Note</td></p><td><i hidden>Note</td></tr></table>`,
+    `<template><tr></table><p>${PLANTED}</p></template>`,
+    `<frameset><p>${PLANTED}</p>`,
+    `<p hidden>Note<bloc\u212aquote>${PLANTED}</p>`,
+  ];
+  for (const html of cases) {
+    assert.equal(htmlToText(`<body><p>Open daily.</p>${html}`), 'Open daily.', html);
+  }
+  assert.equal(htmlToText(`<p>Open daily.</p><ul><li hidden>${PLANTED}<li>Tea</ul>`), 'Open daily.\n\nTea');
+  assert.equal(htmlToText(`<p>${PLANTED}</p><body hidden>`), '');
+});
+
 test('without <main> or <article>, the body is kept without the site header and footer', () => {
   const html = '<html><head><title>Shop</title><style>p{}</style></head><body><header>Menu</header>'
     + '<p>Open daily.</p><footer>Legal</footer></body></html>';
@@ -77,8 +124,8 @@ test('without <main> or <article>, the body is kept without the site header and 
 test('elements a browser ends elsewhere are read the way a browser reads them', () => {
   // A script's `</script>` inside an escaped `<!--<script>` does not end it, so the script runs to the second
   // `</script>` and the `-->` after it is text, which a browser shows too.
-  assert.equal(htmlToText(`<main><script><!--<script></script>${PLANTED}</script>--></script><p>Open daily.</p></main>`),
-    '-->\n\nOpen daily.');
+  const nested = `<script><!--<script></script>${PLANTED}</script>--></script>`;
+  assert.equal(htmlToText(`<main>${nested}<p>Open daily.</p></main>`), '-->\n\nOpen daily.');
   const cases = [
     // An HTML element inside <svg> or <math> breaks out of it, and `/>` does not close it.
     `<main><p>Open daily.</p><svg><div hidden/>${PLANTED}</svg>${PLANTED}</main>`,
@@ -92,7 +139,8 @@ test('elements a browser ends elsewhere are read the way a browser reads them', 
 });
 
 test('elements a browser does not display stay out', () => {
-  for (const tag of ['iframe', 'object', 'video', 'audio', 'canvas', 'noembed', 'noframes', 'dialog']) {
+  for (const tag of ['iframe', 'object', 'video', 'audio', 'canvas', 'noembed', 'noframes', 'dialog', 'progress',
+    'meter']) {
     const html = `<main><p>Open daily.</p><${tag}><p>${PLANTED}</p></${tag}></main>`;
     assert.equal(htmlToText(html), 'Open daily.', tag);
   }
@@ -103,7 +151,8 @@ test('elements a browser does not display stay out', () => {
     'Open daily.');
   assert.equal(htmlToText('<main><p>Area <math><mi>π</mi><msup><mi>r</mi><mn>2</mn></msup></math></p></main>'),
     'Area π r 2');
-  assert.equal(htmlToText(`<main><p>Open <ruby>daily<rp>${PLANTED}</rp><rt>d</rt></ruby>.</p></main>`), 'Open daily d .');
+  assert.equal(htmlToText(`<main><p>Open <ruby>daily<rp>${PLANTED}</rp><rt>d</rt></ruby>.</p></main>`),
+    'Open daily d .');
 });
 
 test('a hidden <main> is not taken as the main content', () => {
@@ -114,6 +163,19 @@ test('a hidden <main> is not taken as the main content', () => {
 test('a very deep or very wide page does not overflow the call stack', () => {
   assert.equal(htmlToText(`<main>${'<div>'.repeat(100000)}Open daily.</main>`), 'Open daily.');
   assert.equal(htmlToText(`<main>${'<b>a</b>'.repeat(300000)}</main>`).length, 600000 - 1);
+});
+
+// Processor time, which the other work of the machine does not change. The units take 5 seconds or so together, and a
+// search that starts again at each tag takes minutes.
+test('a page of tags that never close is read in a time in proportion to its length', () => {
+  const units = ['<b class=x>', '<p><b>a', '<b><i><u><s><p>', '<a href="x">', '<span></i>', '<form><div></form>',
+    '<table><tr><td>', '<svg><g></x>', '<select><option>', '<li><ul>', '<!--', '<script>', '<p title="', '</', '&',
+    '<x y=\'>', '<noscript>', '<div></span>'];
+  const before = cpuUsage();
+  for (const unit of units) {
+    htmlToText(unit.repeat(50000));
+  }
+  assert.ok(cpuUsage(before).user < 60e6);
 });
 
 test('the title is the first visible <h1>, never one in a comment, an attribute or a hidden element', () => {
@@ -134,7 +196,8 @@ test('without a visible <h1>, the title comes from the document head', () => {
   assert.equal(pageTitle(html), 'Opening & hours');
   assert.equal(pageTitle('<p>No title.</p>'), '');
   // A logo image in the <h1> leaves it with no text, so the head's title is used.
-  assert.equal(pageTitle('<head><title>Lotus Lane</title></head><body><h1><img alt="Lotus"></h1></body>'), 'Lotus Lane');
+  assert.equal(pageTitle('<head><title>Lotus Lane</title></head><body><h1><img alt="Lotus"></h1></body>'),
+    'Lotus Lane');
 });
 
 test('a heading with no text leaves no lone # in the text', () => {
@@ -153,7 +216,7 @@ test('a robots noindex is read from the parsed page, as a crawler reads it', () 
     '<head><noscript><meta name="robots" content="noindex"></noscript></head>',
   ];
   for (const html of noindex) {
-    assert.equal(isNoindex(parse(html)), true, html);
+    assert.equal(isNoindex(readPage(html)), true, html);
   }
   const indexed = [
     '<head><!-- <meta name="robots" content="noindex"> --></head>',
@@ -164,16 +227,16 @@ test('a robots noindex is read from the parsed page, as a crawler reads it', () 
     '<head><meta name="robots" content="noindexing-is-not-a-directive"></head>',
   ];
   for (const html of indexed) {
-    assert.equal(isNoindex(parse(html)), false, html);
+    assert.equal(isNoindex(readPage(html)), false, html);
   }
   // A Map has the same get() as the Headers of a fetch response.
-  assert.equal(isNoindex(parse('<p>x</p>'), new Map([['x-robots-tag', 'none']])), true);
-  assert.equal(isNoindex(parse('<p>x</p>'), new Map([['x-robots-tag', 'googlebot: noindex']])), true);
-  assert.equal(isNoindex(parse('<p>x</p>'), new Map([['x-robots-tag', 'noarchive']])), false);
-  assert.equal(isNoindex(parse('<p>x</p>'), new Map([['x-robots-tag', 'max-image-preview:none']])), false);
-  assert.equal(isNoindex(parse('<p>x</p>'), new Map([['x-robots-tag', 'max-image-preview: none, index']])), false);
-  assert.equal(isNoindex(parse('<p>x</p>'), new Map([['x-robots-tag', 'noindex nofollow']])), true);
-  assert.equal(isNoindex(parse('<p>x</p>'), new Map([['x-robots-tag', 'NOINDEX, nofollow']])), true);
+  assert.equal(isNoindex(readPage('<p>x</p>'), new Map([['x-robots-tag', 'none']])), true);
+  assert.equal(isNoindex(readPage('<p>x</p>'), new Map([['x-robots-tag', 'googlebot: noindex']])), true);
+  assert.equal(isNoindex(readPage('<p>x</p>'), new Map([['x-robots-tag', 'noarchive']])), false);
+  assert.equal(isNoindex(readPage('<p>x</p>'), new Map([['x-robots-tag', 'max-image-preview:none']])), false);
+  assert.equal(isNoindex(readPage('<p>x</p>'), new Map([['x-robots-tag', 'max-image-preview: none, index']])), false);
+  assert.equal(isNoindex(readPage('<p>x</p>'), new Map([['x-robots-tag', 'noindex nofollow']])), true);
+  assert.equal(isNoindex(readPage('<p>x</p>'), new Map([['x-robots-tag', 'NOINDEX, nofollow']])), true);
 });
 
 test('<main> is preferred over an earlier <article>', () => {
@@ -183,7 +246,9 @@ test('<main> is preferred over an earlier <article>', () => {
 
 test('collectPages titles each page and leaves out the pages a site keeps out of indexes', async (t) => {
   const pages = {
-    '/hours': { body: '<head><title>Shop</title></head><body><main><h1>Opening hours</h1><p>Open daily.</p></main></body>' },
+    '/hours': {
+      body: '<head><title>Shop</title></head><body><main><h1>Opening hours</h1><p>Open daily.</p></main></body>',
+    },
     '/about': { body: '<body><main><p>We sell tea.</p></main></body>' },
     '/private': { body: '<body><main><h1>Staff rota</h1></main></body>', headers: { 'X-Robots-Tag': 'noindex' } },
     '/menu': {
