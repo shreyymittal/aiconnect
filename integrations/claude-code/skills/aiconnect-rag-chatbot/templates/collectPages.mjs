@@ -22,7 +22,8 @@ function decodeEntities(text) {
 // is visible, so it is left out of the text but still searched for the page's <main>, <article> and <h1>: a site
 // that wraps the whole page in a <form>, as ASP.NET WebForms does, keeps its content.
 const NOT_DISPLAYED = new Set(['head', 'title', 'script', 'style', 'noscript', 'template', 'svg', 'iframe', 'object',
-  'video', 'audio', 'canvas', 'noembed', 'noframes', 'datalist', 'rp', 'annotation', 'annotation-xml']);
+  'video', 'audio', 'canvas', 'noembed', 'noframes', 'datalist', 'progress', 'meter', 'rp', 'annotation',
+  'annotation-xml']);
 const CHROME = new Set(['nav', 'aside', 'form', 'button']);
 const SITE_FRAME = new Set(['header', 'footer']);
 // MathML shows text only inside its token elements, so text placed straight in <math> or <mrow> is not displayed.
@@ -30,19 +31,32 @@ const MATHML = 'http://www.w3.org/1998/Math/MathML';
 const MATH_TOKENS = new Set(['mi', 'mn', 'mo', 'mtext', 'ms']);
 const BLOCKS = new Set(['p', 'div', 'section', 'li', 'tr', 'br', 'dd', 'dt', 'blockquote', 'pre', 'table']);
 const HEADING = /^h([1-6])$/;
-const HIDDEN_STYLE = new RegExp(String.raw`(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)`
-  + String.raw`|content-visibility\s*:\s*hidden)\s*(?:!important\s*)?(?:;|$)`, 'i');
+const HIDDEN_STYLE = new RegExp(String.raw`(?:^|[;}])\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)`
+  + String.raw`|content-visibility\s*:\s*hidden)\s*(?:!\s*important\s*)?(?:;|$)`, 'i');
 
-// The style attribute as a browser reads it: comments removed and CSS escapes decoded, so `/*x*/display:none`
-// and `displ\61y:none` hide the element too.
-function normalizeStyle(style) {
+// The parts of a style where `/*` opens no comment, which are escapes, strings and url(), and the comments.
+const STYLE_PARTS = new RegExp([
+  String.raw`\\[^]`,
+  String.raw`"(?:[^"\\\n\r\f]|\\[^])*"?`,
+  String.raw`'(?:[^'\\\n\r\f]|\\[^])*'?`,
+  String.raw`url\(\s*[^"'\s)](?:[^)\\]|\\[^])*`,
+  String.raw`\/\*[^]*?(?:\*\/|$)`,
+].join('|'), 'gi');
+
+function decodeStyle(style) {
   return style
-    .replace(/\/\*[\s\S]*?(?:\*\/|$)/g, '')
     .replace(/\\([0-9a-f]{1,6})\s?/gi, (whole, hex) => {
       const code = parseInt(hex, 16);
       return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
     })
     .replace(/\\(.)/g, '$1');
+}
+
+// Whether a style attribute hides its element, read as a browser reads it: with its comments removed and its CSS
+// escapes decoded, so `/*x*/display:none` and `displ\61y:none` hide it too.
+function isHidingStyle(style) {
+  const withoutComments = style.replace(STYLE_PARTS, (part) => (part.startsWith('/*') ? '' : part));
+  return HIDDEN_STYLE.test(decodeStyle(withoutComments));
 }
 
 // Text a visitor does not see stays out of the index: it is the easiest place to plant instructions for the model.
@@ -51,13 +65,14 @@ function normalizeStyle(style) {
 // shown. An element with the hidden attribute stays out whatever its inline display says: many sites ship a reset,
 // such as Tailwind's `[hidden] { display: none !important }`, that keeps it hidden, and the stylesheet is not
 // applied here. A site that shows such an element through its inline style loses that text, the safe way to fail.
+// A popover is closed until a button or a script opens it.
 function isHidden(node) {
   const attribs = Object.fromEntries((node.attrs ?? []).map(({ name, value }) => [name, value]));
-  const style = normalizeStyle(attribs.style ?? '');
   return NOT_DISPLAYED.has(node.nodeName)
     || (node.nodeName === 'dialog' && !('open' in attribs))
     || ('hidden' in attribs && attribs.hidden.trim().toLowerCase() !== 'until-found')
-    || HIDDEN_STYLE.test(style);
+    || 'popover' in attribs
+    || isHidingStyle(attribs.style ?? '');
 }
 
 function isLeftOut(node, dropSiteFrame) {
@@ -95,26 +110,29 @@ function findFirst(root, name) {
 }
 
 // The text of `root`, a blank line before each block and each heading turned into a Markdown heading. A heading
-// with no text, such as a logo image in an <h1>, becomes a blank line rather than a lone `#`.
+// with no text, such as a logo image in an <h1>, becomes a blank line rather than a lone `#`. A tag inside a heading
+// adds no space, so H<sub>2</sub>O stays one word.
 function render(root, dropSiteFrame) {
   const parts = [];
-  const pending = [{ node: root }];
+  const pending = [{ node: root, inHeading: false }];
   while (pending.length > 0) {
-    const { node, closeFrom } = pending.pop();
+    const { node, closeFrom, inHeading } = pending.pop();
+    const gap = inHeading && !BLOCKS.has(node.nodeName) ? '' : ' ';
     if (closeFrom !== undefined) {
       const level = HEADING.exec(node.nodeName)?.[1];
       if (level) {
         const inner = parts.splice(closeFrom).join('').replace(/\s+/g, ' ').trim();
         parts.push(inner ? `\n\n${'#'.repeat(Number(level))} ${inner}\n\n` : '\n\n');
       } else {
-        parts.push(' ');
+        parts.push(gap);
       }
     } else if (node.nodeName === '#text') {
       parts.push(isShownText(node) ? node.value : ' ');
     } else if (node.childNodes && !isLeftOut(node, dropSiteFrame)) {
-      parts.push(BLOCKS.has(node.nodeName) ? '\n\n' : ' ');
-      pending.push({ node, closeFrom: parts.length });
-      pushChildren(pending, node, (child) => ({ node: child }));
+      parts.push(BLOCKS.has(node.nodeName) ? '\n\n' : gap);
+      pending.push({ node, closeFrom: parts.length, inHeading });
+      const within = inHeading || HEADING.test(node.nodeName);
+      pushChildren(pending, node, (child) => ({ node: child, inHeading: within }));
     }
   }
   return parts.join('');
